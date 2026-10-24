@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mission Control direction</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A0A0B}
+a{color:#3DD68C}a:hover{color:#7BE6B2}
+</style>
+</helmet>
+<div style="min-height: 900px; background: #0A0A0B; color: #EDEDED; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 13px; display: flex; flex-direction: column; gap: 10px; padding-bottom: 10px">
+
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid #222225; background: #0F0F11">
+    <div style="display: flex; gap: 8px" aria-hidden="true">
+      <span style="width: 12px; height: 12px; border-radius: 50%; background: #FF5F57"></span>
+      <span style="width: 12px; height: 12px; border-radius: 50%; background: #FEBC2E"></span>
+      <span style="width: 12px; height: 12px; border-radius: 50%; background: #28C840"></span>
+    </div>
+    <div style="font: 600 13px 'IBM Plex Mono', monospace; letter-spacing: 0.04em">MEM <span style="color: #9A9AA0">/ mission control</span></div>
+    <div style="display: flex; flex-wrap: wrap; gap: 18px; font: 12px 'IBM Plex Mono', monospace; color: #9A9AA0">
+      <span><b style="color: {{accent}}; font-weight: 600">4</b> live agents</span>
+      <span><b style="color: #EDEDED; font-weight: 600">198</b> memories</span>
+      <span><b style="color: #EDEDED; font-weight: 600">8,112</b> chunks</span>
+      <span><b style="color: #5B9BF0; font-weight: 600">5</b> inbox</span>
+      <span><b style="color: #EDEDED; font-weight: 600">12</b> writes today</span>
+    </div>
+    <span style="flex: 1"></span>
+    <label style="display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px; border: 1px solid #2A2A2E; border-radius: 4px; background: #121214; color: #9A9AA0; font: 12px 'IBM Plex Mono', monospace; flex: 0 1 340px">
+      <span>&gt;</span>
+      <input aria-label="Search" placeholder="search or ask…" style="flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #EDEDED; font: inherit">
+      <kbd style="padding: 1px 5px; border: 1px solid #333338; border-radius: 3px; color: #C8C8CE">⌘K</kbd>
+    </label>
+  </header>
+
+  <section aria-label="Live agents" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; padding: 0 14px">
+    <article style="border: 1px solid #2A2A2E; border-top: 2px solid {{accent}}; border-radius: 4px; background: #111113; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 8px; font: 600 13px 'IBM Plex Mono', monospace"><span style="width: 7px; height: 7px; border-radius: 50%; background: {{accent}}"></span>claude<span style="flex: 1"></span><span style="font-weight: 400; font-size: 11px; color: #9A9AA0">pid 31408 · 41m</span></div>
+      <div style="font-size: 12px; color: #9A9AA0">~/.mem · opus-5.5 · not in a project</div>
+      <div style="font: 12px 'IBM Plex Mono', monospace; color: #EDEDED; background: #0A0A0B; border: 1px solid #222225; border-radius: 3px; padding: 6px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">▸ Write canvas/MissionControl.dc.html</div>
+      <div style="font-size: 12px; color: #C8C8CE; line-height: 1.45">“radar should be able to be enlarged, use green…”</div>
+      <div style="display: flex; align-items: center; gap: 10px; font: 11px 'IBM Plex Mono', monospace; color: #9A9AA0">
+        <span>mem r3 w0</span><span>sub 1</span>
+        <svg width="70" height="18" viewBox="0 0 70 18" aria-hidden="true"><polyline points="0,14 8,12 16,13 24,6 32,9 40,4 48,10 56,7 64,11 70,8" fill="none" stroke="{{accent}}" stroke-width="1.2"></polyline></svg>
+        <span style="flex: 1"></span>
+        <button style="min-height: 26px; padding: 0 8px; border: 1px solid #333338; border-radius: 3px; background: transparent; color: #EDEDED; font: inherit; cursor: pointer">Attach</button>
+        <button style="min-height: 26px; padding: 0 8px; border: 1px solid #4A2B2B; border-radius: 3px; background: transparent; color: #F09A9A; font: inherit; cursor: pointer">Stop</button>
+      </div>
+    </article>
+    <article style="border: 1px solid #2A2A2E; border-top: 2px solid #5B9BF0; border-radius: 4px; background: #111113; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 8px; font: 600 13px 'IBM Plex Mono', monospace"><span style="width: 7px; height: 7px; border-radius: 50%; background: #5B9BF0"></span>agy<span style="flex: 1"></span><span style="font-weight: 400; font-size: 11px; color: #9A9AA0">headless · 2m</span></div>
+      <div style="font-size: 12px; color: #9A9AA0">spawned by <span style="color: {{accent}}">claude</span> · gemini-3.8-flash</div>
+      <div style="font: 12px 'IBM Plex Mono', monospace; color: #EDEDED; background: #0A0A0B; border: 1px solid #222225; border-radius: 3px; padding: 6px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">▸ image-generator 1-orbit.png</div>
+      <div style="font-size: 12px; color: #F09A9A; line-height: 1.45">429 quota exhausted · resets 19h47m</div>
+      <div style="display: flex; align-items: center; gap: 10px; font: 11px 'IBM Plex Mono', monospace; color: #9A9AA0">
+        <span>exit 0</span><span style="flex: 1"></span>
+        <button style="min-height: 26px; padding: 0 8px; border: 1px solid #333338; border-radius: 3px; background: transparent; color: #EDEDED; font: inherit; cursor: pointer">Output</button>
+        <button style="min-height: 26px; padding: 0 8px; border: 1px solid #333338; border-radius: 3px; background: transparent; color: #EDEDED; font: inherit; cursor: pointer">Retry</button>
+      </div>
+    </article>
+    <article style="border: 1px solid #2A2A2E; border-top: 2px solid #3A3A40; border-radius: 4px; background: #111113; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 8px; font: 600 13px 'IBM Plex Mono', monospace"><span style="width: 7px; height: 7px; border-radius: 50%; background: #6F6F78"></span>codex<span style="flex: 1"></span><span style="font-weight: 400; font-size: 11px; color: #9A9AA0">app-server · 12d</span></div>
+      <div style="font-size: 12px; color: #9A9AA0">daemon · 2 procs · mem-linked</div>
+      <div style="font: 12px 'IBM Plex Mono', monospace; color: #9A9AA0; background: #0A0A0B; border: 1px solid #222225; border-radius: 3px; padding: 6px 8px">idle — no session</div>
+      <div style="font-size: 12px; color: #9A9AA0; line-height: 1.45">last: proof-of-war · 3h ago</div>
+      <div style="display: flex; gap: 10px; font: 11px 'IBM Plex Mono', monospace"><span style="flex: 1"></span>
+        <button style="min-height: 26px; padding: 0 8px; border: 1px solid #333338; border-radius: 3px; background: transparent; color: #EDEDED; font: inherit; cursor: pointer">New session</button>
+      </div>
+    </article>
+    <article style="border: 1px solid #2A2A2E; border-top: 2px solid #3A3A40; border-radius: 4px; background: #111113; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 8px; font: 600 13px 'IBM Plex Mono', monospace"><span style="width: 7px; height: 7px; border-radius: 50%; background: #6F6F78"></span>cursor-agent ×2<span style="flex: 1"></span><span style="font-weight: 400; font-size: 11px; color: #9A9AA0">workers · 7d</span></div>
+      <div style="font-size: 12px; color: #9A9AA0">Cursor.app · not mem-linked</div>
+      <div style="font: 12px 'IBM Plex Mono', monospace; color: #9A9AA0; background: #0A0A0B; border: 1px solid #222225; border-radius: 3px; padding: 6px 8px">idle</div>
+      <div style="font-size: 12px; color: #C8C8CE; line-height: 1.45">⚠ mem MCP not configured in Cursor</div>
+      <div style="display: flex; gap: 10px; font: 11px 'IBM Plex Mono', monospace"><span style="flex: 1"></span>
+        <button style="min-height: 26px; padding: 0 8px; border: 1px solid {{accentLine}}; border-radius: 3px; background: transparent; color: {{accent}}; font: inherit; cursor: pointer">Link</button>
+      </div>
+    </article>
+    <article style="border: 1px dashed #333338; border-radius: 4px; background: transparent; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; justify-content: center">
+      <div style="font: 600 13px 'IBM Plex Mono', monospace">Launch</div>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px; font: 12px 'IBM Plex Mono', monospace">
+        <button style="min-height: 28px; padding: 0 8px; border: 1px solid #333338; border-radius: 3px; background: #111113; color: #EDEDED; font: inherit; cursor: pointer">opencode</button>
+        <button style="min-height: 28px; padding: 0 8px; border: 1px solid #333338; border-radius: 3px; background: #111113; color: #EDEDED; font: inherit; cursor: pointer">claude</button>
+        <button style="min-height: 28px; padding: 0 8px; border: 1px solid #333338; border-radius: 3px; background: #111113; color: #EDEDED; font: inherit; cursor: pointer">codex</button>
+        <button style="min-height: 28px; padding: 0 8px; border: 1px solid #333338; border-radius: 3px; background: #111113; color: #EDEDED; font: inherit; cursor: pointer">gemini</button>
+        <button style="min-height: 28px; padding: 0 8px; border: 1px solid #333338; border-radius: 3px; background: #111113; color: #EDEDED; font: inherit; cursor: pointer">agy</button>
+      </div>
+      <div style="font: 11px 'IBM Plex Mono', monospace; color: #9A9AA0">L launch · ⇧⌘L headless</div>
+    </article>
+  </section>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 10px; padding: 0 14px; flex: 1">
+    <section style="flex: {{radarFlex}}; min-width: 0; border: 1px solid #2A2A2E; border-radius: 4px; background: #111113; display: flex; flex-direction: column">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-bottom: 1px solid #222225; font: 600 12px 'IBM Plex Mono', monospace">
+        <span>RADAR</span><span style="color: #9A9AA0; font-weight: 400">198 · sector = project · ring = kind</span>
+        <span style="flex: 1"></span>
+        <button onClick="{{toggleRadar}}" aria-pressed="{{big}}" style="min-height: 28px; padding: 0 10px; border: 1px solid {{accentLine}}; border-radius: 3px; background: {{accentFaint}}; color: {{accent}}; font: 500 12px 'IBM Plex Mono', monospace; cursor: pointer">{{radarLabel}} <span style="color: #9A9AA0">R</span></button>
+      </div>
+      <div style="flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 16px; padding: 10px">
+        <svg viewBox="0 0 600 600" style="flex: 1 1 320px; width: 100%; max-width: {{radarMax}}; height: auto" role="img" aria-label="Radar of 198 memories">
+          <g fill="none" stroke="#26262A" stroke-width="1"><circle cx="300" cy="300" r="70"></circle><circle cx="300" cy="300" r="110"></circle><circle cx="300" cy="300" r="160"></circle><circle cx="300" cy="300" r="200"></circle><circle cx="300" cy="300" r="235"></circle><circle cx="300" cy="300" r="280"></circle><path d="M300 20 V580 M20 300 H580"></path></g>
+          <path d="M300 300 L580 300 A280 280 0 0 1 300 580 Z" fill="{{accent}}" opacity="0.06"></path>
+          <path d="M300 300 L498 102 A280 280 0 0 1 580 300 Z" fill="{{accent}}" opacity="0.08"></path>
+          <line x1="300" y1="300" x2="498" y2="102" stroke="{{accent}}" stroke-width="1.2" opacity="0.7"></line>
+          <g fill="#5B9BF0"><circle cx="223" cy="252" r="2.4"></circle><circle cx="205" cy="264" r="2.4"></circle><circle cx="258" cy="236" r="2.4"></circle><circle cx="388" cy="319" r="2.4"></circle><circle cx="343" cy="372" r="2.4"></circle><circle cx="367" cy="339" r="2.4"></circle><circle cx="322" cy="398" r="2.4"></circle><circle cx="363" cy="370" r="2.4"></circle><circle cx="383" cy="329" r="2.4"></circle><circle cx="333" cy="375" r="2.4"></circle><circle cx="360" cy="345" r="2.4"></circle><circle cx="398" cy="314" r="2.4"></circle><circle cx="353" cy="376" r="2.4"></circle><circle cx="378" cy="338" r="2.4"></circle><circle cx="324" cy="377" r="2.4"></circle><circle cx="375" cy="372" r="2.4"></circle><circle cx="394" cy="325" r="2.4"></circle><circle cx="343" cy="380" r="2.4"></circle><circle cx="371" cy="346" r="2.4"></circle><circle cx="314" cy="377" r="2.4"></circle><circle cx="365" cy="379" r="2.4"></circle><circle cx="389" cy="335" r="2.4"></circle><circle cx="332" cy="383" r="2.4"></circle><circle cx="364" cy="353" r="2.4"></circle><circle cx="375" cy="314" r="2.4"></circle><circle cx="241" cy="385" r="2.4"></circle><circle cx="204" cy="314" r="2.4"></circle><circle cx="228" cy="355" r="2.4"></circle><circle cx="266" cy="377" r="2.4"></circle><circle cx="227" cy="326" r="2.4"></circle><circle cx="233" cy="376" r="2.4"></circle><circle cx="279" cy="393" r="2.4"></circle><circle cx="224" cy="345" r="2.4"></circle><circle cx="258" cy="371" r="2.4"></circle><circle cx="226" cy="316" r="2.4"></circle><circle cx="226" cy="366" r="2.4"></circle><circle cx="269" cy="388" r="2.4"></circle><circle cx="221" cy="335" r="2.4"></circle><circle cx="251" cy="364" r="2.4"></circle><circle cx="285" cy="403" r="2.4"></circle><circle cx="220" cy="356" r="2.4"></circle><circle cx="262" cy="393" r="2.4"></circle><circle cx="364" cy="260" r="2.4"></circle><circle cx="396" cy="268" r="2.4"></circle><circle cx="365" cy="230" r="2.4"></circle><circle cx="321" cy="214" r="2.4"></circle><circle cx="372" cy="259" r="2.4"></circle><circle cx="398" cy="280" r="2.4"></circle><circle cx="330" cy="218" r="2.4"></circle><circle cx="375" cy="269" r="2.4"></circle><circle cx="365" cy="218" r="2.4"></circle><circle cx="316" cy="203" r="2.4"></circle><circle cx="376" cy="249" r="2.4"></circle><circle cx="339" cy="224" r="2.4"></circle><circle cx="376" cy="279" r="2.4"></circle><circle cx="373" cy="228" r="2.4"></circle><circle cx="327" cy="207" r="2.4"></circle><circle cx="380" cy="259" r="2.4"></circle><circle cx="359" cy="246" r="2.4"></circle><circle cx="389" cy="260" r="2.4"></circle><circle cx="355" cy="227" r="2.4"></circle><circle cx="362" cy="235" r="3.6"></circle><circle cx="336" cy="326" r="3.6"></circle><circle cx="367" cy="370" r="3.6"></circle><circle cx="314" cy="401" r="3.6"></circle></g>
+          <g fill="#8E8E96"><circle cx="230" cy="174" r="2.4"></circle><circle cx="223" cy="209" r="2.4"></circle><circle cx="246" cy="169" r="2.4"></circle><circle cx="196" cy="217" r="2.4"></circle><circle cx="169" cy="232" r="2.4"></circle><circle cx="263" cy="166" r="2.4"></circle><circle cx="231" cy="162" r="2.4"></circle><circle cx="380" cy="425" r="2.4"></circle><circle cx="423" cy="367" r="2.4"></circle><circle cx="333" cy="428" r="2.4"></circle><circle cx="385" cy="389" r="2.4"></circle><circle cx="448" cy="346" r="2.4"></circle><circle cx="363" cy="432" r="2.4"></circle><circle cx="412" cy="380" r="2.4"></circle><circle cx="317" cy="428" r="2.4"></circle><circle cx="372" cy="397" r="2.4"></circle><circle cx="439" cy="363" r="2.4"></circle><circle cx="346" cy="436" r="2.4"></circle><circle cx="400" cy="391" r="2.4"></circle><circle cx="424" cy="329" r="2.4"></circle><circle cx="359" cy="403" r="2.4"></circle><circle cx="428" cy="378" r="2.4"></circle><circle cx="329" cy="439" r="2.4"></circle><circle cx="270" cy="446" r="2.4"></circle><circle cx="180" cy="373" r="2.4"></circle><circle cx="235" cy="415" r="2.4"></circle><circle cx="180" cy="329" r="2.4"></circle><circle cx="215" cy="378" r="2.4"></circle><circle cx="253" cy="439" r="2.4"></circle><circle cx="174" cy="358" r="2.4"></circle><circle cx="223" cy="405" r="2.4"></circle><circle cx="284" cy="421" r="2.4"></circle><circle cx="176" cy="389" r="2.4"></circle><circle cx="238" cy="431" r="2.4"></circle><circle cx="170" cy="341" r="2.4"></circle><circle cx="213" cy="393" r="2.4"></circle><circle cx="271" cy="416" r="2.4"></circle><circle cx="168" cy="373" r="2.4"></circle><circle cx="224" cy="420" r="2.4"></circle><circle cx="169" cy="325" r="2.4"></circle><circle cx="204" cy="380" r="2.4"></circle><circle cx="258" cy="409" r="2.4"></circle><circle cx="162" cy="355" r="2.4"></circle><circle cx="212" cy="409" r="2.4"></circle><circle cx="277" cy="429" r="2.4"></circle><circle cx="197" cy="367" r="2.4"></circle><circle cx="228" cy="437" r="2.4"></circle><circle cx="159" cy="338" r="2.4"></circle><circle cx="201" cy="396" r="2.4"></circle><circle cx="263" cy="424" r="2.4"></circle><circle cx="192" cy="353" r="2.4"></circle><circle cx="431" cy="250" r="2.4"></circle><circle cx="385" cy="199" r="2.4"></circle><circle cx="324" cy="179" r="2.4"></circle><circle cx="371" cy="172" r="2.4"></circle><circle cx="337" cy="185" r="2.4"></circle><circle cx="438" cy="235" r="2.4"></circle><circle cx="384" cy="183" r="2.4"></circle><circle cx="435" cy="283" r="2.4"></circle><circle cx="403" cy="225" r="2.4"></circle><circle cx="350" cy="192" r="2.4"></circle><circle cx="361" cy="201" r="2.4"></circle><circle cx="371" cy="195" r="2.4"></circle><circle cx="417" cy="282" r="2.4"></circle><circle cx="418" cy="208" r="2.4"></circle><circle cx="355" cy="170" r="2.4"></circle><circle cx="425" cy="255" r="2.4"></circle><circle cx="369" cy="180" r="2.4"></circle><circle cx="427" cy="270" r="2.4"></circle><circle cx="350" cy="155" r="2.4"></circle><circle cx="436" cy="258" r="3.6"></circle><circle cx="332" cy="178" r="3.6"></circle><circle cx="403" cy="244" r="3.6"></circle><circle cx="402" cy="216" r="3.6"></circle><circle cx="325" cy="164" r="3.6"></circle><circle cx="357" cy="193" r="3.6"></circle><circle cx="355" cy="415" r="3.6"></circle></g>
+          <g fill="{{accent}}"><circle cx="112" cy="254" r="2.4"></circle><circle cx="327" cy="480" r="2.4"></circle><circle cx="407" cy="439" r="2.4"></circle><circle cx="455" cy="367" r="2.4"></circle><circle cx="365" cy="481" r="2.4"></circle><circle cx="440" cy="423" r="2.4"></circle><circle cx="113" cy="354" r="2.4"></circle><circle cx="167" cy="433" r="2.4"></circle><circle cx="250" cy="475" r="2.4"></circle><circle cx="144" cy="380" r="2.4"></circle><circle cx="206" cy="440" r="2.4"></circle><circle cx="110" cy="331" r="2.4"></circle><circle cx="154" cy="415" r="2.4"></circle><circle cx="231" cy="466" r="2.4"></circle><circle cx="137" cy="360" r="2.4"></circle><circle cx="191" cy="427" r="2.4"></circle><circle cx="477" cy="256" r="2.4"></circle><circle cx="462" cy="202" r="2.4"></circle><circle cx="438" cy="203" r="3.6"></circle><circle cx="383" cy="127" r="3.6"></circle><circle cx="402" cy="140" r="3.6"></circle><circle cx="481" cy="267" r="3.6"></circle><circle cx="363" cy="141" r="3.6"></circle><circle cx="481" cy="228" r="3.6"></circle><circle cx="420" cy="154" r="3.6"></circle><circle cx="423" cy="411" r="3.6"></circle></g>
+          <g fill="#EDEDED"><circle cx="149" cy="147" r="2.4"></circle><circle cx="99" cy="241" r="2.4"></circle><circle cx="115" cy="173" r="2.4"></circle><circle cx="442" cy="464" r="2.4"></circle><circle cx="498" cy="372" r="2.4"></circle><circle cx="380" cy="490" r="2.4"></circle><circle cx="478" cy="439" r="2.4"></circle><circle cx="517" cy="334" r="2.4"></circle><circle cx="203" cy="496" r="2.4"></circle><circle cx="96" cy="361" r="2.4"></circle><circle cx="155" cy="449" r="2.4"></circle><circle cx="240" cy="520" r="2.4"></circle><circle cx="103" cy="404" r="2.4"></circle><circle cx="456" cy="154" r="2.4"></circle><circle cx="468" cy="157" r="2.4"></circle><circle cx="438" cy="141" r="2.4"></circle><circle cx="329" cy="89" r="2.4"></circle><circle cx="480" cy="185" r="3.6"></circle></g>
+          <g fill="#5E5E66"><circle cx="275" cy="323" r="2.4"></circle><circle cx="304" cy="257" r="2.4"></circle><circle cx="317" cy="322" r="2.4"></circle><circle cx="264" cy="294" r="2.4"></circle><circle cx="248" cy="38" r="2.4"></circle><circle cx="38" cy="256" r="2.4"></circle><circle cx="450" cy="522" r="2.4"></circle><circle cx="536" cy="420" r="2.4"></circle><circle cx="153" cy="525" r="2.4"></circle><circle cx="38" cy="346" r="2.4"></circle><circle cx="95" cy="466" r="2.4"></circle><circle cx="355" cy="43" r="2.4"></circle></g>
+          <circle cx="423" cy="411" r="8" fill="none" stroke="#EDEDED" stroke-width="1.5"></circle>
+          <g font-family="IBM Plex Mono, monospace" font-size="13" fill="#9A9AA0"><text x="440" y="36" text-anchor="middle">ghost-ai</text><text x="452" y="574" text-anchor="middle">ghost-ai-pc</text><text x="148" y="574" text-anchor="middle">proof-of-war</text><text x="160" y="36" text-anchor="middle">website</text></g>
+          <g font-family="IBM Plex Mono, monospace" font-size="9" fill="#6F6F78"><text x="304" y="226">decision</text><text x="304" y="186">fact</text><text x="304" y="136">status</text><text x="304" y="97">todo</text><text x="304" y="38">ref</text></g>
+        </svg>
+
+        <sc-if value="{{big}}" hint-placeholder-val="{{ false }}">
+          <div style="flex: 0 1 280px; display: flex; flex-direction: column; gap: 16px; font: 12px 'IBM Plex Mono', monospace">
+            <div>
+              <div style="color: #9A9AA0; margin-bottom: 8px">KINDS</div>
+              <div style="display: flex; flex-direction: column; gap: 6px">
+                <div style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #5B9BF0"></span><span style="flex: 1">decision</span><span style="color: #9A9AA0">65</span></div>
+                <div style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #8E8E96"></span><span style="flex: 1">fact</span><span style="color: #9A9AA0">77</span></div>
+                <div style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 50%; background: {{accent}}"></span><span style="flex: 1">status</span><span style="color: #9A9AA0">26</span></div>
+                <div style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #EDEDED"></span><span style="flex: 1">todo</span><span style="color: #9A9AA0">18</span></div>
+                <div style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #5E5E66"></span><span style="flex: 1">pref + ref</span><span style="color: #9A9AA0">12</span></div>
+              </div>
+            </div>
+            <div>
+              <div style="color: #9A9AA0; margin-bottom: 8px">FOCUS SECTOR · ⌥1–4</div>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px">
+                <span style="padding: 4px 8px; border: 1px solid #333338; border-radius: 3px">ghost-ai 60</span>
+                <span style="padding: 4px 8px; border: 1px solid {{accentLine}}; border-radius: 3px; color: {{accent}}; background: {{accentFaint}}">ghost-ai-pc 54</span>
+                <span style="padding: 4px 8px; border: 1px solid #333338; border-radius: 3px">proof-of-war 63</span>
+                <span style="padding: 4px 8px; border: 1px solid #333338; border-radius: 3px">website 16</span>
+              </div>
+            </div>
+            <div style="border: 1px solid #2A2A2E; border-radius: 4px; background: #0A0A0B; padding: 10px; display: flex; flex-direction: column; gap: 6px; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px">
+              <div style="font: 12px 'IBM Plex Mono', monospace; color: {{accent}}">m203 · status · ghost-ai-pc</div>
+              <div style="color: #EDEDED; line-height: 1.5">Wave U code complete on branch wave-u (tip 99c19a2), not merged to main.</div>
+              <div style="font: 11px 'IBM Plex Mono', monospace; color: #9A9AA0">supersedes m201 ← m200 ← m198 ← m196</div>
+            </div>
+            <div style="color: #9A9AA0">scroll zoom · drag pan · J/K step · ⏎ open · Esc collapse</div>
+          </div>
+        </sc-if>
+      </div>
+    </section>
+
+    <sc-if value="{{small}}" hint-placeholder-val="{{ true }}">
+      <section style="flex: 999 1 560px; min-width: 0; border: 1px solid #2A2A2E; border-radius: 4px; background: #070708; display: flex; flex-direction: column">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid #222225; font: 12px 'IBM Plex Mono', monospace">
+          <span style="padding: 8px 10px; border-bottom: 2px solid {{accent}}; color: #EDEDED">claude · ~/.mem</span>
+          <span style="padding: 8px 10px; color: #9A9AA0">agy · headless</span>
+          <span style="padding: 8px 10px; color: #9A9AA0">opencode · search</span>
+          <span style="flex: 1"></span>
+          <span style="padding: 8px 10px; color: #9A9AA0">⌘T new · ⌘W close · ⌘1-9 tab</span>
+        </div>
+        <pre style="margin: 0; flex: 1; padding: 12px 14px; font: 12px/1.6 'IBM Plex Mono', monospace; color: #C8C8CE; white-space: pre-wrap; overflow: auto"><span style="color: #9A9AA0">❯</span> i like the second design but radar should be abled to be enlarged
+
+<span style="color: {{accent}}">●</span> Bash  agy -p "Read PROMPTS.md… generate ONE image…"
+  <span style="color: #9A9AA0">⎿  running in background · id bs3iarkrj</span>
+
+<span style="color: {{accent}}">●</span> mem_search  q="ui radar dashboard"
+  <span style="color: #9A9AA0">⎿  m194 * decision:mem-ui  mem dashboard: bun ~/.mem/ui.ts…</span>
+
+<span style="color: {{accent}}">●</span> Write  canvas/project/MissionControl.dc.html
+  <span style="color: #9A9AA0">⎿  accent → green · radar enlarge toggle</span>
+
+<span style="color: #5B9BF0">◆ mem</span> <span style="color: #9A9AA0">candidate → inbox: "UI direction = Mission Control, green accent" (decision)</span>
+<span style="color: #9A9AA0">▍</span></pre>
+      </section>
+    </sc-if>
+  </div>
+
+  <section aria-label="Cross-agent timeline" style="margin: 0 14px; border: 1px solid #2A2A2E; border-radius: 4px; background: #111113; padding: 8px 12px 10px">
+    <div style="display: flex; align-items: center; gap: 10px; font: 600 12px 'IBM Plex Mono', monospace; margin-bottom: 8px"><span>TIMELINE</span><span style="font-weight: 400; color: #9A9AA0">today · all projects</span><span style="flex: 1"></span><span style="font-weight: 400; color: #9A9AA0">◆ memory written · ▬ session</span></div>
+    <div style="display: flex; flex-direction: column; gap: 6px; font: 11px 'IBM Plex Mono', monospace; color: #9A9AA0">
+      <div style="display: flex; align-items: center; gap: 10px"><span style="flex: 0 0 64px">claude</span><div style="flex: 1; position: relative; height: 14px; background: #0A0A0B; border-radius: 2px"><span style="position: absolute; left: 4%; width: 22%; top: 3px; height: 8px; border-radius: 2px; background: {{accentDim}}"></span><span style="position: absolute; left: 38%; width: 14%; top: 3px; height: 8px; border-radius: 2px; background: {{accentDim}}"></span><span style="position: absolute; left: 80%; width: 19%; top: 3px; height: 8px; border-radius: 2px; background: {{accent}}"></span><span style="position: absolute; left: 12%; top: 1px; color: #EDEDED">◆</span><span style="position: absolute; left: 22%; top: 1px; color: #EDEDED">◆</span><span style="position: absolute; left: 47%; top: 1px; color: #EDEDED">◆</span></div></div>
+      <div style="display: flex; align-items: center; gap: 10px"><span style="flex: 0 0 64px">codex</span><div style="flex: 1; position: relative; height: 14px; background: #0A0A0B; border-radius: 2px"><span style="position: absolute; left: 28%; width: 18%; top: 3px; height: 8px; border-radius: 2px; background: #2A2A2E"></span><span style="position: absolute; left: 41%; top: 1px; color: #C8C8CE">◆</span></div></div>
+      <div style="display: flex; align-items: center; gap: 10px"><span style="flex: 0 0 64px">opencode</span><div style="flex: 1; position: relative; height: 14px; background: #0A0A0B; border-radius: 2px"><span style="position: absolute; left: 55%; width: 9%; top: 3px; height: 8px; border-radius: 2px; background: #1F3557"></span><span style="position: absolute; left: 60%; top: 1px; color: #8DBBF5">◆</span></div></div>
+      <div style="display: flex; align-items: center; gap: 10px"><span style="flex: 0 0 64px">agy</span><div style="flex: 1; position: relative; height: 14px; background: #0A0A0B; border-radius: 2px"><span style="position: absolute; left: 92%; width: 3%; top: 3px; height: 8px; border-radius: 2px; background: #5B9BF0"></span></div></div>
+      <div style="display: flex; gap: 10px; color: #6F6F78"><span style="flex: 0 0 64px"></span><div style="flex: 1; display: flex; justify-content: space-between"><span>08:00</span><span>10:00</span><span>12:00</span><span>14:00</span><span>16:00</span></div></div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#3DD68C","options":["#3DD68C","#A78BFA","#2DD4BF"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  state = { big: false };
+  mix(hex, t) {
+    const h = String(hex || '#3DD68C').replace('#', '');
+    const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h.slice(0, 6), 16);
+    const bg = [10, 10, 11];
+    const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v, i) => Math.round(v * t + bg[i] * (1 - t)));
+    return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+  }
+  renderVals() {
+    const accent = this.props.accent ?? '#3DD68C';
+    const big = !!(this.state && this.state.big);
+    return {
+      accent,
+      accentDim: this.mix(accent, 0.35),
+      accentLine: this.mix(accent, 0.5),
+      accentFaint: this.mix(accent, 0.1),
+      big,
+      small: !big,
+      radarFlex: big ? '1 1 100%' : '1 1 380px',
+      radarMax: big ? '720px' : '380px',
+      radarLabel: big ? '⤡ Collapse' : '⤢ Enlarge',
+      toggleRadar: () => this.setState({ big: !big }),
+    };
+  }
+}
+</script>
+</body>
+</html>

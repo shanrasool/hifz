@@ -1,0 +1,16 @@
+{
+  "name": "hifz",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "bun-types": "^1.4.4",
+    "typescript": "^5.6.0"
+  }
+}
