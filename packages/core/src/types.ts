@@ -137,6 +137,7 @@ export interface HifzCore {
   readonly config: HifzConfig;
   readonly vault: VaultStore;
   scopeOf(cwd: string): Scope;
+  registerCwd?(cwd: string): Project | null; // adopt an unknown cwd as a project (nearest marker ancestor)
   projects(): Project[];
   search(q: string, opts?: SearchOpts): Promise<SearchHit[]>; // async because hybrid may embed the query
   getMemory(id: string): (Memory & { chain: MemoryRef[] }) | null;

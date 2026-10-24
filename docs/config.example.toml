@@ -1,0 +1,92 @@
+# hifz config — copy to $HIFZ_HOME/config.toml (default ~/.hifz/config.toml).
+# Every key is optional; omitted keys keep the defaults shown here.
+# Merge rules: tables merge key by key; arrays REPLACE the default list (copy it if you only want to add),
+# except [[providers]], which merge by `id` (same id overrides fields, new ids are added).
+# Paths may start with "~/".
+
+# Directory names never descended into while indexing docs (default list shown).
+skipDirs = [
+  "node_modules", ".git", "Library", "worktrees", ".pytest_cache", "dist", "build", ".next", ".expo",
+  "Temp", "Logs", ".agents", "target", ".venv", "venv", "__pycache__", "Pods", "__MACOSX", ".turbo",
+  ".cache", "coverage", "PackageCache", ".gradle", "DerivedData", "obj",
+]
+
+[discovery]
+auto = true                      # false = only [projects.*] and registered cwds
+roots = ["~/Documents/work"]     # default []: direct child dirs of each root that contain a marker become projects
+markers = [".git"]               # e.g. [".git", "package.json"]
+
+# Explicit projects. The table name is the project name (lowercase [a-z0-9-]); it wins over discovered names.
+# Discovered / registered projects are named after their folder, slugified; collisions get -2, -3.
+[projects.ghost-ai]
+path = "~/Documents/work/ghost-ai"
+# docGlobs = ["**/*.md", "**/*.mdx"]          # default; relative to the project root
+# exclude = []                                 # globs relative to the project root (dirs and files)
+
+[projects.proof-of-war]
+path = "~/Documents/work/proof of war"
+exclude = ["ProofOfWar/buildings/buildings", "testtail"]   # stale copies
+
+[projects.notes]
+path = "~/notes"
+docGlobs = ["**/*.md", "journal/**/*.txt"]
+
+[daemon]
+port = 4848                      # binds 127.0.0.1 only
+
+# Which provider + model runs each task. model = "" means the provider's default.
+[models.search]                  # hifz_ask / ⌘K agentic search
+provider = "opencode"
+model = ""
+
+[models.capture]                 # auto-capture of memories from transcripts
+provider = "ollama"
+model = ""
+
+[models.embed]                   # vectors for hybrid search
+provider = "ollama"
+model = "qwen3-embedding:0.6b"
+
+# Providers. kind = "claude" | "opencode" | "openai-compatible".
+# Defaults: claude, opencode, ollama (http://127.0.0.1:11434/v1). Keys never go here: name an env var in apiKeyEnv.
+[[providers]]
+id = "claude"
+kind = "claude"
+label = "Claude"
+# bin = "~/.local/bin/claude"     # binary override
+
+[[providers]]
+id = "opencode"
+kind = "opencode"
+label = "opencode"
+# bin = "/opt/homebrew/bin/opencode"
+
+[[providers]]
+id = "ollama"
+kind = "openai-compatible"
+label = "Ollama"
+baseURL = "http://127.0.0.1:11434/v1"
+
+[[providers]]                    # llama-server (llama.cpp) serving MiniCPM
+id = "minicpm"
+kind = "openai-compatible"
+label = "MiniCPM (llama-server)"
+baseURL = "http://127.0.0.1:8080/v1"
+# apiKeyEnv = "MINICPM_API_KEY"
+
+# Agent-to-agent delegation (agent_run).
+[delegation]
+maxDepth = 2                     # max nesting of agent-launched agents
+defaultMode = "default"          # default | plan | accept-edits | auto
+autoRequiresApproval = true      # modes that skip permissions need approval in the app
+
+# Pre-approved delegation pairs (skip the approval prompt). Default: none.
+[[delegation.allow]]
+from = "claude"
+to = "codex"
+mode = "plan"
+sameProject = true
+
+[capture]
+enabled = true                   # extract candidate memories at session end into the inbox
+minChars = 400                   # skip transcript slices shorter than this
