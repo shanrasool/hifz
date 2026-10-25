@@ -11,7 +11,7 @@ import { matchAgent } from "./procs.ts";
 import { pbAll, pbDecode, pbMsg, pbStr, pbString, pbTime, type PbMsg } from "./protobuf.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
 import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, rulesInstall, rulesUninstall, setEntry } from "./wiring.ts";
-import { clip, iso, isoOf, memTool, openRo, parse, readJson, readText, summarizeInput } from "./util.ts";
+import { clip, iso, isoOf, memTool, openRo, parse, readJson, readText, summarizeInput, mapYield } from "./util.ts";
 
 const uriPath = (u: string) => { try { return u.startsWith("file://") ? decodeURIComponent(new URL(u).pathname) : u; } catch { return u; } };
 const stepTime = (p: PbMsg | null) => pbTime(pbMsg(p, 5, 1)) ?? pbTime(pbMsg(p, 5, 6)) ?? pbTime(pbMsg(p, 5, 32));
@@ -153,8 +153,8 @@ export function agyAdapter(o: AdapterOpts = {}): AgentAdapter {
       }
       const limit = opts.limit ?? 50;
       const list = rows.map((r) => (opts.cwd ? { r, cwd: uriPath((parse(r.workspace_uris) ?? [])[0] ?? "") } : { r, cwd: "" }))
-        .filter((x) => !opts.cwd || x.cwd === opts.cwd).slice(0, limit * 2).map((x) => summarize(x.r));
-      return filterSessions(list, opts);
+        .filter((x) => !opts.cwd || x.cwd === opts.cwd).slice(0, limit * 2);
+      return filterSessions(await mapYield(list, (x) => summarize(x.r)), opts);
     },
     // nextByte is a step-index cursor (steps.idx)
     async transcript(s, opts) {

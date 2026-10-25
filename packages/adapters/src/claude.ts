@@ -7,7 +7,7 @@ import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
 import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, rulesInstall, rulesUninstall, setEntry, type Edit } from "./wiring.ts";
-import { claudeSlug, clip, hookCommand, isRealPrompt, jsonlFrom, memTool, mtime, parse, readJson, readText, summarizeInput, tailLines, textOf } from "./util.ts";
+import { claudeSlug, clip, hookCommand, isRealPrompt, jsonlFrom, memTool, mtime, parse, readJson, readText, summarizeInput, tailLines, textOf, mapYield } from "./util.ts";
 
 const HIFZ_HOOK_RX = /\bhook claude-(start|stop)\b/;
 const LEGACY_HOOK_RX = /mem\.ts hook-(start|stop)\b/;
@@ -188,7 +188,7 @@ export function claudeAdapter(o: AdapterOpts = {}): AgentAdapter {
       }
       files.sort((a, b) => b.mt - a.mt);
       const limit = opts.limit ?? 50;
-      return filterSessions(files.slice(0, limit * 2).map((x) => summarize(x.f)).filter((s) => s.turns > 0 || s.toolCalls > 0), opts);
+      return filterSessions((await mapYield(files.slice(0, limit * 2), (x) => summarize(x.f))).filter((s) => s.turns > 0 || s.toolCalls > 0), opts);
     },
     async transcript(s, opts) {
       const file = s.transcriptPath ?? join(P.projects, claudeSlug(s.cwd), s.id + ".jsonl");

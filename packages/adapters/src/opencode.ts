@@ -8,7 +8,7 @@ import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec
 import { matchAgent } from "./procs.ts";
 import { filterSessions } from "./summary.ts";
 import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, rulesInstall, rulesUninstall, setEntry } from "./wiring.ts";
-import { clip, iso, memTool, openRo, parse, readJson, readText, summarizeInput, writtenId } from "./util.ts";
+import { clip, iso, memTool, openRo, parse, readJson, readText, summarizeInput, writtenId, mapYield } from "./util.ts";
 
 const modelOf = (m: any): string => {
   const j = typeof m === "string" ? parse(m) ?? m : m;
@@ -134,7 +134,7 @@ export function opencodeAdapter(o: AdapterOpts = {}): AgentAdapter {
       if (opts.cwd) { where.push("directory=?"); args.push(opts.cwd); }
       if (opts.since) { where.push("time_updated>=?"); args.push(Date.parse(opts.since)); }
       const rows = q(`SELECT ${SESSION_COLS} FROM session WHERE ${where.join(" AND ")} ORDER BY time_updated DESC LIMIT ?`, ...args, opts.limit ?? 50);
-      return filterSessions(rows.map(summarize), opts);
+      return filterSessions(await mapYield(rows, summarize), opts);
     },
     // nextByte is a row cursor here: number of finished parts already returned (unfinished parts are re-read next time)
     async transcript(s, opts) {

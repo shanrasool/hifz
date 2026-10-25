@@ -8,7 +8,7 @@ import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
 import { applyEdits, deleteEntry, jsonEdit, setEntry } from "./wiring.ts";
-import { clip, iso, isRealPrompt, jsonlFrom, mtime, parse, readJson, textOf } from "./util.ts";
+import { clip, iso, isRealPrompt, jsonlFrom, mtime, parse, readJson, textOf, mapYield } from "./util.ts";
 
 export const cursorSlug = (cwd: string) => cwd.replace(/^\/+/, "").replace(/[^a-zA-Z0-9]/g, "-");
 const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "-");
@@ -118,7 +118,7 @@ export function cursorAdapter(o: AdapterOpts = {}): AgentAdapter {
     async sessions(opts) {
       const since = opts.since ? Date.parse(opts.since) : 0, limit = opts.limit ?? 50;
       const files = transcripts(opts.cwd ? cursorSlug(opts.cwd) : undefined).filter((x) => mtime(x.file) >= since).slice(0, limit * 2);
-      return filterSessions(files.map((x) => summarize(x.file, x.slug, opts.cwd)).filter((s) => s.turns > 0), opts);
+      return filterSessions((await mapYield(files, (x) => summarize(x.file, x.slug, opts.cwd))).filter((s) => s.turns > 0), opts);
     },
     async transcript(s, opts) {
       const file = s.transcriptPath ?? transcripts(cursorSlug(s.cwd)).find((x) => basename(x.file, ".jsonl") === s.id)?.file;

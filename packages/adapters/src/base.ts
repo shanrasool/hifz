@@ -1,5 +1,5 @@
 // Shared adapter scaffolding: options, binary detection, permission-mode → flag lookup, launch env.
-import { existsSync } from "fs";
+import { existsSync, realpathSync, statSync } from "fs";
 import { join } from "path";
 import type { AgentId, LaunchSpec, PermissionMode, PermissionModeInfo, RunRequest, Scope } from "@hifz/core";
 import { HifzError } from "@hifz/core";
@@ -37,20 +37,22 @@ export function which(ctx: Ctx, names: string[]): string | undefined {
   return undefined;
 }
 
-/** `<bin> --version`, first version-looking token of the output (cached per bin). */
-const versions = new Map<string, { at: number; v?: string }>();
-export function versionOf(ctx: Ctx, bin: string): string | undefined {
-  const hit = versions.get(bin);
-  if (hit && Date.now() - hit.at < 300e3) return hit.v;
+/** `<bin> --version`, first version-looking token of the output. Cached until the resolved binary changes
+ * (some CLIs take ~1s to print a version). */
+const versions = new Map<string, { stamp: string; v?: string }>();
+const binStamp = (bin: string) => { try { const r = realpathSync(bin); return `${r}:${statSync(r).mtimeMs}`; } catch { return bin; } };
+export async function versionOf(ctx: Ctx, bin: string): Promise<string | undefined> {
+  const stamp = binStamp(bin), hit = versions.get(bin);
+  if (hit && hit.stamp === stamp) return hit.v;
   let v: string | undefined;
-  try { v = /\b(\d+\.\d+(?:\.\d+)?(?:[-.][0-9A-Za-z]+)*)\b/.exec(ctx.exec(bin, ["--version"]).replace(/\(node:\d+\).*\n?/g, ""))?.[1]; } catch {}
-  versions.set(bin, { at: Date.now(), v });
+  try { v = /\b(\d+\.\d+(?:\.\d+)?(?:[-.][0-9A-Za-z]+)*)\b/.exec((await ctx.exec(bin, ["--version"])).replace(/\(node:\d+\).*\n?/g, ""))?.[1]; } catch {}
+  versions.set(bin, { stamp, v });
   return v;
 }
 
 export async function detectBin(ctx: Ctx, id: AgentId, names: string[], configPaths: string[]) {
   const bin = ctx.bins[id] ?? which(ctx, names);
-  return { installed: !!bin, bin, version: bin ? versionOf(ctx, bin) : undefined, configPaths: configPaths.filter(existsSync) };
+  return { installed: !!bin, bin, version: bin ? await versionOf(ctx, bin) : undefined, configPaths: configPaths.filter(existsSync) };
 }
 
 export const mode = (m: PermissionMode, label: string, flags: string[], requiresApproval = false): PermissionModeInfo => ({ mode: m, label, flags, requiresApproval });

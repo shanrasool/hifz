@@ -8,7 +8,7 @@ import { type AdapterOpts, type Ctx, detectBin, makeCtx, mode, modeFlags, spec, 
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
 import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, rulesInstall, rulesUninstall, setEntry } from "./wiring.ts";
-import { clip, isoOf, memTool, mtime, readJson, readText, summarizeInput } from "./util.ts";
+import { clip, isoOf, memTool, mtime, readJson, readText, summarizeInput, mapYield } from "./util.ts";
 
 export const geminiHash = (cwd: string) => createHash("sha256").update(cwd).digest("hex");
 
@@ -139,7 +139,7 @@ export function geminiAdapter(o: AdapterOpts = {}): AgentAdapter {
       const since = opts.since ? Date.parse(opts.since) : 0, limit = opts.limit ?? 50;
       const files = chatFiles(opts.cwd ? geminiHash(opts.cwd) : undefined).filter((f) => mtime(f) >= since).slice(0, limit * 2);
       const byId = new Map<string, SessionSummary>(); // resumed sessions can span several files: keep the newest
-      for (const f of files) { const s = summarize(f, opts.cwd); if (s && s.turns > 0 && !byId.has(s.id)) byId.set(s.id, s); }
+      for (const s of await mapYield(files, (f) => summarize(f, opts.cwd))) if (s && s.turns > 0 && !byId.has(s.id)) byId.set(s.id, s);
       return filterSessions([...byId.values()], opts);
     },
     // nextByte is a message-index cursor (the store is one JSON document rewritten per message)

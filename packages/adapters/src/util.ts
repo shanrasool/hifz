@@ -1,7 +1,13 @@
 // Small fs / text helpers shared by every adapter. Everything here is read-only.
 import { Database } from "bun:sqlite";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "fs";
-import { spawnSync } from "child_process";
+
+/** map with an event-loop turn between items: summarizing a multi-MB transcript is synchronous, and the daemon must stay responsive */
+export async function mapYield<T, R>(xs: T[], f: (x: T) => R): Promise<R[]> {
+  const out: R[] = [];
+  for (const x of xs) { out.push(f(x)); await new Promise((r) => setImmediate(r)); }
+  return out;
+}
 
 export const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 export const readText = (p: string): string | null => { try { return readFileSync(p, "utf8"); } catch { return null; } };
@@ -84,10 +90,15 @@ export function openRo(p: string): Database | null {
   try { return new Database("file://" + encodeURI(p) + "?immutable=1", { readonly: true }); } catch { return null; }
 }
 
-export type Exec = (cmd: string, args: string[]) => string;
-export const execDefault: Exec = (cmd, args) => {
-  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 4000, env: { ...process.env, NO_COLOR: "1" } });
-  return (r.stdout ?? "") + "\n" + (r.stderr ?? "");
+export type Exec = (cmd: string, args: string[]) => string | Promise<string>;
+// async so a slow `--version` (gemini takes ~0.75s) never blocks the daemon's event loop
+export const execDefault: Exec = async (cmd, args) => {
+  const p = Bun.spawn([cmd, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { ...process.env, NO_COLOR: "1" } });
+  const t = setTimeout(() => { try { p.kill(); } catch {} }, 4000);
+  try {
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    return out + "\n" + err;
+  } finally { clearTimeout(t); }
 };
 
 export const shellQuote = (a: string) => /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`;

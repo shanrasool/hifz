@@ -7,7 +7,7 @@ import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
 import { applyEdits, hasLegacyRules, hasRules, rulesInstall, rulesUninstall, tomlHasTable, tomlReplaceTable, tomlTable, type Edit } from "./wiring.ts";
-import { clip, headLines, isRealPrompt, jsonlFrom, memTool, mtime, parse, readText, summarizeInput, tailLines, textOf } from "./util.ts";
+import { clip, headLines, isRealPrompt, jsonlFrom, memTool, mtime, parse, readText, summarizeInput, tailLines, textOf, mapYield } from "./util.ts";
 
 const cleanPrompt = (t: string) => t.replace(/<\/?image[^>]*>/g, "").replace(/\s+/g, " ").trim();
 export const codexSessionId = (file: string) => basename(file, ".jsonl").replace(/^rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-/, "");
@@ -150,7 +150,7 @@ export function codexAdapter(o: AdapterOpts = {}): AgentAdapter {
       const titles = threadNames(), limit = opts.limit ?? 50;
       let files = rollouts(opts.since ? Date.parse(opts.since) : 0);
       if (opts.cwd) files = files.filter((f) => headCwd(f) === opts.cwd);
-      return filterSessions(files.slice(0, limit * 2).map((f) => summarize(f, titles)), opts);
+      return filterSessions(await mapYield(files.slice(0, limit * 2), (f) => summarize(f, titles)), opts);
     },
     async transcript(s, opts) {
       const file = s.transcriptPath ?? rollouts().find((f) => codexSessionId(f) === s.id);
