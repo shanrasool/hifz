@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "remote-demo": {
+      "url": "https://example.invalid/mcp"
+    }
+  }
+}

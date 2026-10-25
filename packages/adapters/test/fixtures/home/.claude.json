@@ -1,0 +1,20 @@
+{
+  "numStartups": 3,
+  "installMethod": "native",
+  "mcpServers": {
+    "mem": {
+      "type": "stdio",
+      "command": "/usr/local/bin/bun",
+      "args": [
+        "/home/demo/.mem/mem.ts",
+        "mcp"
+      ],
+      "env": {}
+    }
+  },
+  "projects": {
+    "/work/demo": {
+      "allowedTools": []
+    }
+  }
+}

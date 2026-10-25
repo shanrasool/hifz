@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "test/model-1",
+  "mcp": {
+    "mem": {
+      "type": "local",
+      "command": [
+        "/usr/local/bin/bun",
+        "/home/demo/.mem/mem.ts",
+        "mcp"
+      ],
+      "enabled": true
+    }
+  }
+}

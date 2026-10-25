@@ -1,0 +1,3 @@
+# opencode rules
+
+- be brief

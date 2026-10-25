@@ -1,0 +1,101 @@
+// Small fs / text helpers shared by every adapter. Everything here is read-only.
+import { Database } from "bun:sqlite";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "fs";
+import { spawnSync } from "child_process";
+
+export const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+export const readText = (p: string): string | null => { try { return readFileSync(p, "utf8"); } catch { return null; } };
+export const readJson = (p: string): any => { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } };
+export const parse = (l: string): any => { try { return JSON.parse(l); } catch { return null; } };
+export const mtime = (p: string) => { try { return statSync(p).mtimeMs; } catch { return 0; } };
+export const fsize = (p: string) => { try { return statSync(p).size; } catch { return 0; } };
+export const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+export const isoOf = (v: unknown): string => {
+  if (typeof v === "number") return iso(v < 1e12 ? v * 1000 : v);
+  if (typeof v === "string" && v) { const t = Date.parse(v.replace(" ", "T").replace(/(\.\d{3})\d+/, "$1")); return isNaN(t) ? v : iso(t); }
+  return "";
+};
+
+/** Bytes [from, to) of a file as a string. */
+export function readRange(p: string, from: number, to: number): string {
+  if (to <= from) return "";
+  const fd = openSync(p, "r");
+  try { const buf = Buffer.alloc(to - from); const n = readSync(fd, buf, 0, buf.length, from); return buf.toString("utf8", 0, n); }
+  finally { closeSync(fd); }
+}
+
+/** Last `n` bytes of a file as lines (first partial line dropped). */
+export function tailLines(p: string, n = 262144): string[] {
+  try {
+    const sz = statSync(p).size, start = Math.max(0, sz - n);
+    const lines = readRange(p, start, sz).split("\n");
+    if (start > 0) lines.shift();
+    return lines.filter(Boolean);
+  } catch { return []; }
+}
+
+/** First `n` bytes of a file as complete lines. */
+export function headLines(p: string, n = 65536): string[] {
+  try {
+    const lines = readRange(p, 0, Math.min(n, statSync(p).size)).split("\n");
+    if (fsize(p) > n) lines.pop();
+    return lines.filter(Boolean);
+  } catch { return []; }
+}
+
+/** Complete JSONL lines starting at byte `from`; returns the byte after the last complete line. */
+export function jsonlFrom(p: string, from = 0): { lines: string[]; next: number } {
+  const sz = fsize(p);
+  if (from >= sz) return { lines: [], next: Math.max(from, 0) };
+  const buf = Buffer.from(readRange(p, from, sz), "utf8");
+  const last = buf.lastIndexOf(0x0a);
+  if (last < 0) return { lines: [], next: from };
+  return { lines: buf.toString("utf8", 0, last).split("\n").filter(Boolean), next: from + last + 1 };
+}
+
+export const textOf = (c: any): string => typeof c === "string" ? c
+  : Array.isArray(c) ? c.filter((x) => typeof x === "string" || ["text", "input_text", "output_text"].includes(x?.type)).map((x) => typeof x === "string" ? x : x.text).join(" ") : "";
+
+const INJECTED = /^\s*<(system-reminder|local-command|command-|task-notification|bash-|user-memory|environment_context|user_instructions|permissions|turn_aborted)/;
+export const isRealPrompt = (t: string) => !!t.trim() && !INJECTED.test(t) && !t.startsWith("# AGENTS.md") && !t.startsWith("Caveat:");
+
+export function summarizeInput(inp: any, home = ""): string {
+  if (typeof inp === "string") { const j = parse(inp); if (j && typeof j === "object") inp = j; else return clip(inp, 140); }
+  if (!inp || typeof inp !== "object") return clip(String(inp ?? ""), 140);
+  const v = inp.command ?? inp.cmd ?? inp.file_path ?? inp.filePath ?? inp.pattern ?? inp.q ?? inp.query ?? inp.description ?? inp.prompt ?? inp.url ?? inp.path ?? inp.CommandLine ?? inp.body;
+  const s = typeof v === "string" ? v : Array.isArray(v) ? v.join(" ") : JSON.stringify(inp);
+  return clip(home ? s.split(home).join("~") : s, 140);
+}
+
+// hifz / legacy mem tool names as they appear per agent: mcp__hifz__hifz_search (claude, codex), hifz_hifz_search (opencode),
+// hifz_search (gemini/agy/cursor), mem_search ...
+const MEM_RX = /(?:^|__|_|\.)(?:hifz|mem)_(search|get|write|close|brief|ask|list)$/;
+export function memTool(name: string): "read" | "write" | "other" | null {
+  const m = MEM_RX.exec(name ?? "");
+  if (!m) return /^mcp__(hifz|mem)__/.test(name ?? "") ? "other" : null;
+  return m[1] === "write" ? "write" : m[1] === "close" ? "other" : "read";
+}
+export const writtenId = (text: string) => /^\s*(?:ok\s+)?(m[0-9a-z]{1,12})\b/.exec(text ?? "")?.[1] ?? null;
+
+/** Open a SQLite db read-only; falls back to immutable mode (no -shm/WAL access) when the normal read-only open fails. */
+export function openRo(p: string): Database | null {
+  if (!existsSync(p)) return null;
+  try { const d = new Database(p, { readonly: true }); d.query("select 1").get(); return d; } catch {}
+  try { return new Database("file://" + encodeURI(p) + "?immutable=1", { readonly: true }); } catch { return null; }
+}
+
+export type Exec = (cmd: string, args: string[]) => string;
+export const execDefault: Exec = (cmd, args) => {
+  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 4000, env: { ...process.env, NO_COLOR: "1" } });
+  return (r.stdout ?? "") + "\n" + (r.stderr ?? "");
+};
+
+export const shellQuote = (a: string) => /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`;
+/** Turn the MCP launcher (`... mcp`) into the matching hook command (`... hook <name>`). */
+export function hookCommand(mcpCommand: string[], hook: string): string {
+  const base = mcpCommand[mcpCommand.length - 1] === "mcp" ? mcpCommand.slice(0, -1) : mcpCommand.length ? mcpCommand : ["hifz"];
+  return [...base, "hook", hook].map(shellQuote).join(" ");
+}
+
+/** Claude-style cwd slug: every non-alphanumeric char becomes "-". */
+export const claudeSlug = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-");

@@ -1,0 +1,14 @@
+{
+  "general": {
+    "previewFeatures": true
+  },
+  "mcpServers": {
+    "mem": {
+      "command": "/usr/local/bin/bun",
+      "args": [
+        "/home/demo/.mem/mem.ts",
+        "mcp"
+      ]
+    }
+  }
+}

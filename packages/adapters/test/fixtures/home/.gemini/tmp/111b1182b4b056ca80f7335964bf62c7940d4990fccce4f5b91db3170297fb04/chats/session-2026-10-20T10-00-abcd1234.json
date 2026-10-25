@@ -1,0 +1,17 @@
+{
+  "sessionId": "abcd1234-0000-4000-8000-000000000002",
+  "projectHash": "111b1182b4b056ca80f7335964bf62c7940d4990fccce4f5b91db3170297fb04",
+  "startTime": "2026-10-20T10:00:00.000Z",
+  "lastUpdated": "2026-10-20T10:01:00.000Z",
+  "messages": [
+    { "id": "m-0", "timestamp": "2026-10-20T10:00:00.000Z", "type": "info", "content": "Request cancelled." },
+    { "id": "m-1", "timestamp": "2026-10-20T10:00:01.000Z", "type": "user", "content": "summarize the readme" },
+    { "id": "m-2", "timestamp": "2026-10-20T10:00:02.000Z", "type": "gemini", "content": "", "thoughts": [{ "subject": "Plan", "description": "read it", "timestamp": "2026-10-20T10:00:02.000Z" }],
+      "tokens": { "input": 10, "output": 5, "cached": 0, "thoughts": 1, "tool": 0, "total": 16 }, "model": "gemini-test",
+      "toolCalls": [
+        { "id": "read_file-1", "name": "read_file", "args": { "file_path": "/work/demo/README.md" }, "result": [{ "functionResponse": { "id": "read_file-1", "name": "read_file", "response": { "output": "# Demo" } } }], "status": "success", "timestamp": "2026-10-20T10:00:03.000Z", "displayName": "ReadFile", "description": "", "resultDisplay": "", "renderOutputAsMarkdown": true },
+        { "id": "hifz_write-2", "name": "hifz_write", "args": { "kind": "fact", "body": "Demo readme is one line." }, "result": [{ "functionResponse": { "id": "hifz_write-2", "name": "hifz_write", "response": { "output": "m9zz saved" } } }], "status": "success", "timestamp": "2026-10-20T10:00:04.000Z", "displayName": "hifz_write", "description": "", "resultDisplay": "", "renderOutputAsMarkdown": true }
+      ] },
+    { "id": "m-3", "timestamp": "2026-10-20T10:00:05.000Z", "type": "gemini", "content": "It is a one-line demo readme.", "model": "gemini-test", "tokens": { "input": 1, "output": 1, "cached": 0, "thoughts": 0, "tool": 0, "total": 2 } }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "model": "opus",
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/notify-done.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/bun /home/demo/.mem/mem.ts hook-stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/bun /home/demo/.mem/mem.ts hook-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "autoMemoryEnabled": false
+}
