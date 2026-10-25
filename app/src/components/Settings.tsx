@@ -68,8 +68,9 @@ export function Settings({ onShowKeys }: { onShowKeys: () => void }) {
                   <select className="field" value={pol.defaultMode} onChange={(e) => savePol({ ...pol, defaultMode: e.target.value as PermissionMode })}>{MODES.map((m) => <option key={m}>{m}</option>)}</select></label>
               </div>
               <label className="row" style={{ fontSize: 12 }}>
-                <input type="checkbox" checked={pol.autoRequiresApproval} onChange={(e) => savePol({ ...pol, autoRequiresApproval: e.target.checked })} />
+                <input type="checkbox" checked={pol.autoRequiresApproval} disabled />
                 <span>auto mode always needs approval in the app</span>
+                <span className="dim mono" style={{ fontSize: 11 }}>change in config.toml</span>
                 {!pol.autoRequiresApproval && <span className="danger mono" style={{ fontSize: 11 }}>unsafe</span>}
               </label>
               <div className="col" style={{ gap: 6 }}>

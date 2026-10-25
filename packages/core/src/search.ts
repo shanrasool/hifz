@@ -93,7 +93,7 @@ export async function search(ctx: SearchCtx, q: string, opts: SearchOpts = {}): 
   const limit = Math.max(1, Math.min(opts.limit ?? 8, MAX_LIMIT));
   const kw = keywordHits(ctx, q, opts, limit);
   let ranked = kw, digits = 2;
-  if (opts.mode === "hybrid" && ctx.embedder && q.trim()) {
+  if ((opts.mode ?? "hybrid") === "hybrid" && ctx.embedder && q.trim()) { // hybrid whenever an embedder is set
     const vec = await vectorHits(ctx, q, opts).catch(() => null); // embedder down → keyword only
     if (vec?.length) { ranked = rrf([kw, vec]); digits = 4; }
   }

@@ -4,7 +4,7 @@ import { join } from "path";
 import { randomBytes, timingSafeEqual } from "crypto";
 import type { Server, ServerWebSocket } from "bun";
 import { HifzError } from "@hifz/core";
-import type { AskEvent, HifzEvent, Kind, ModelChoice, RunStatus, Scope, SearchOpts, Status, WriteInput } from "@hifz/core";
+import type { AskEvent, HifzConfig, HifzEvent, Kind, ModelChoice, RunStatus, Scope, SearchOpts, Status, WriteInput } from "@hifz/core";
 import { StateDb } from "./state.ts";
 import { RunManager } from "./runs.ts";
 import { AgentWatcher, SessionCache } from "./agents.ts";
@@ -58,6 +58,45 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const sessions = new SessionCache(opts.adapters, state);
   const capture = opts.capture ? new CaptureQueue(opts.capture, core.inbox, (items) => emit({ type: "inbox.added", items })) : null;
 
+  // delegation edits from the app persist in $HIFZ_HOME/delegation.json over config.toml
+  const delegationPath = join(home, "delegation.json");
+  const MODES = ["default", "plan", "accept-edits", "auto"];
+  const checkDelegation = (b: any): HifzConfig["delegation"] => {
+    const cur = core.config.delegation;
+    if (!b || typeof b !== "object") throw new HifzError("bad_input", "body must be a delegation policy");
+    const maxDepth = b.maxDepth ?? cur.maxDepth, defaultMode = b.defaultMode ?? cur.defaultMode, allow = b.allow ?? cur.allow;
+    if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 5) throw new HifzError("bad_input", "maxDepth: integer 0..5");
+    if (!MODES.includes(defaultMode)) throw new HifzError("bad_input", `defaultMode: ${MODES.join("|")}`);
+    if (!Array.isArray(allow) || allow.some((a: any) => typeof a?.from !== "string" || typeof a?.to !== "string" || !MODES.includes(a?.mode)))
+      throw new HifzError("bad_input", "allow: [{from, to, mode, sameProject?}]");
+    // the token is readable by every local agent, so nothing reachable over HTTP may loosen auto-mode approval;
+    // that stays a config.toml edit by the user
+    const autoRequiresApproval = b.autoRequiresApproval ?? cur.autoRequiresApproval;
+    if (autoRequiresApproval !== cur.autoRequiresApproval) throw new HifzError("denied", "autoRequiresApproval can only be changed in config.toml");
+    const fresh = allow.filter((a: any) => !cur.allow.some((c) => c.from === a.from && c.to === a.to && c.mode === a.mode && !!c.sameProject === !!a.sameProject));
+    if (fresh.some((a: any) => a.mode === "auto")) throw new HifzError("denied", "pre-approving auto mode can only be done in config.toml");
+    return { maxDepth, defaultMode, autoRequiresApproval, allow: allow.map((a: any) => ({ from: a.from, to: a.to, mode: a.mode, ...(a.sameProject ? { sameProject: true } : {}) })) };
+  };
+  try {
+    if (existsSync(delegationPath)) Object.assign(core.config.delegation, checkDelegation(JSON.parse(readFileSync(delegationPath, "utf8"))));
+  } catch {} // a bad overlay falls back to config.toml
+
+  let stopping: Promise<void> | null = null;
+  // background embedding for hybrid search; coalesces bursts, and an unreachable embedder only delays vector recall
+  let embedding: Promise<void> | null = null, embedAgain = false;
+  const scheduleEmbed = () => {
+    const e = opts.embedder;
+    if (!e || stopping) return;
+    if (embedding) { embedAgain = true; return; }
+    embedding = (async () => {
+      do {
+        embedAgain = false;
+        await core.embedPending(e, (done, total) => { if (total) emit({ type: "index.progress", phase: "embed", done, total }); }).catch(() => {});
+      } while (embedAgain && !stopping);
+      embedding = null;
+    })();
+  };
+
   const pollAgents = async (force = false) => { if (await watcher.poll(force)) emit({ type: "agent.updated", agents: watcher.agents }); };
 
   const memoryCounts = () => {
@@ -71,6 +110,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     if (!rest || typeof rest !== "object") throw new HifzError("bad_input", "body must be a WriteInput object");
     const res = core.write({ ...rest, source: { via: viaDefault, ...(rest.source ?? {}) } }, cwd ? scopeOf(cwd) : undefined);
     emit({ type: "memory.written", memory: res.memory, superseded: res.superseded });
+    scheduleEmbed();
     return res;
   };
 
@@ -172,6 +212,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       emit({ type: "index.progress", phase: "docs", done: 0, total: 1 });
       const res = core.reindex({ ...(project ? { project } : {}), ...(b.full ? { full: true } : {}) });
       emit({ type: "index.progress", phase: "docs", done: 1, total: 1 });
+      scheduleEmbed();
       return res;
     }],
     ["GET", "/v1/graph", ({ q }) => core.graph(str(q.get("project")))],
@@ -209,6 +250,13 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       if (!brains.get(b.provider)) throw new HifzError("bad_input", `unknown provider '${b.provider}'`);
       brains.setChoice(task, { provider: b.provider, model: b.model });
       return brains.choice(task);
+    }],
+    ["GET", "/v1/config/delegation", () => core.config.delegation],
+    ["PUT", "/v1/config/delegation", async ({ body }) => {
+      const next = checkDelegation(await body());
+      writeFileSync(delegationPath, JSON.stringify(next, null, 2));
+      Object.assign(core.config.delegation, next);
+      return core.config.delegation;
     }],
     ["POST", "/v1/ask", async (c) => ask(c, await c.body())],
     ["GET", "/v1/inbox", () => core.inbox.list()],
@@ -293,14 +341,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const sessionTimer = setInterval(() => { sessions.refresh().catch(() => {}); }, opts.sessionPollMs ?? 60_000);
   pollAgents().catch(() => {});
   sessions.refresh().catch(() => {});
-
-  let stopping: Promise<void> | null = null;
+  scheduleEmbed();
   const stop = () => (stopping ??= (async () => {
     clearInterval(agentTimer);
     clearInterval(sessionTimer);
     await runs.stopAll();
     server.stop(true);
     if (capture) await Promise.race([capture.idle().catch(() => {}), Bun.sleep(5000)]); // let a running capture finish briefly
+    if (embedding) await Promise.race([embedding, Bun.sleep(5000)]);
     state.close();
     try {
       const cur = JSON.parse(readFileSync(infoPath, "utf8")) as DaemonInfo;

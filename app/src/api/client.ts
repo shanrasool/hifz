@@ -1,5 +1,5 @@
 import type {
-  AgentInfo, AskEvent, ChunkView, DelegationPolicy, GraphEdge, GraphNode, Health, HifzEvent, InboxItem, Kind, Memory,
+  AgentInfo, AskEvent, ChunkView, DelegationPolicy, GraphEdge, GraphNode, Health, HifzEvent, InboxItem, Kind, LaunchSpec, Memory,
   MemoryWithChain, ModelChoice, ModelsInfo, ModelTask, Project, Run, RunOutput, RunRequest, RunWithLaunch, SearchHit,
   SessionSummary, Status, WriteInput, WriteResult,
 } from "../types";
@@ -28,13 +28,14 @@ export interface Api {
   createRun(req: RunRequest): Promise<RunWithLaunch>;
   runAction(id: string, action: "approve" | "deny" | "stop"): Promise<Run>;
   runOutput(id: string, since?: number): Promise<RunOutput>;
+  /** Adapter-built argv/env for an interactive run (status starting|running). */
+  runLaunch(id: string): Promise<LaunchSpec>;
   models(): Promise<ModelsInfo>;
   setModel(task: ModelTask, choice: ModelChoice): Promise<ModelChoice>;
   ask(body: { q: string; project?: string; model?: ModelChoice }, onEvent: (e: AskEvent) => void, signal?: AbortSignal): Promise<void>;
   inbox(): Promise<InboxItem[]>;
   acceptInbox(id: string, edits?: Partial<WriteInput>): Promise<WriteResult>;
   rejectInbox(id: string): Promise<{ ok: boolean }>;
-  /** Proposed endpoints (not in docs/api.md yet): GET/PUT /v1/config/delegation. */
   delegation(): Promise<DelegationPolicy>;
   setDelegation(p: DelegationPolicy): Promise<DelegationPolicy>;
   subscribe(cb: (e: HifzEvent) => void, onStatus?: (connected: boolean) => void): () => void;
@@ -81,6 +82,7 @@ function liveApi(info: DaemonInfo): Api {
     createRun: (req) => post("/v1/runs", req),
     runAction: (id, action) => post(`/v1/runs/${enc(id)}/${action}`),
     runOutput: (id, since) => get(`/v1/runs/${enc(id)}/output${qs({ since })}`),
+    runLaunch: (id) => get(`/v1/runs/${enc(id)}/launch`),
     models: () => get("/v1/models"),
     setModel: (task, choice) => call("PUT", `/v1/models/${task}`, choice),
     async ask(body, onEvent, signal) {

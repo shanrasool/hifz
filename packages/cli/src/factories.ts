@@ -2,7 +2,7 @@
 // (or calls setFactories() before main()); tests inject fakes the same way.
 import { join } from "path";
 import { HifzError } from "@hifz/core";
-import type { AgentAdapter, HifzCore, ProcInfo } from "@hifz/core";
+import type { AgentAdapter, Embedder, HifzCore, ProcInfo } from "@hifz/core";
 import { psScan, type BrainRegistry, type CaptureJob } from "@hifz/daemon";
 
 export interface Factories {
@@ -12,6 +12,8 @@ export interface Factories {
   // auto-capture worker for the daemon; undefined = capture disabled
   capture(d: { core: HifzCore; brains: BrainRegistry; adapters: AgentAdapter[] }):
     ((job: CaptureJob) => Promise<void>) | undefined | Promise<((job: CaptureJob) => Promise<void>) | undefined>;
+  // embedder for hybrid search (models.embed); null = keyword-only
+  embedder(core: HifzCore): Embedder | null;
   scanProcesses(): ProcInfo[];
   migrate(o: { from: string; dryRun: boolean; core: HifzCore }): unknown | Promise<unknown>;
   mcpCommand(): string[]; // how agents start `hifz mcp`
@@ -28,9 +30,11 @@ export const factories: Factories = {
   adapters: notWired("adapters"),
   brains: notWired("brains"),
   capture: () => undefined,
+  embedder: () => null,
   scanProcesses: psScan,
   migrate: notWired("migrate"),
-  mcpCommand: () => [process.execPath, MAIN, "mcp"],
+  // process.execPath is bun's versioned Cellar path on Homebrew, which breaks on upgrade; prefer the PATH shim
+  mcpCommand: () => [Bun.which("bun") ?? process.execPath, MAIN, "mcp"],
 };
 
 export function setFactories(p: Partial<Factories>) { Object.assign(factories, p); }

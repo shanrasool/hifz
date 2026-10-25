@@ -12,6 +12,7 @@ import {
 import { optNum, optStr, parseArgs, UsageError, type ArgSpec, type Parsed } from "./args.ts";
 import { factories as defaultFactories, MAIN, type Factories } from "./factories.ts";
 import { hookStart, hookStop } from "./hooks.ts";
+import { autostartOff, autostartOn, autostartStatus, underLaunchd } from "./autostart.ts";
 
 export interface Io {
   out(s: string): void;
@@ -51,10 +52,17 @@ function renderAsk(x: Ctx, evs: AsyncIterable<AskEvent>) {
 
 const COMMANDS: Record<string, Cmd> = {
   daemon: {
-    usage: "hifz daemon start [--port N] [--detach] | stop | status",
-    spec: { str: ["port"], bool: ["detach"] },
+    usage: "hifz daemon start [--port N] [--detach] | stop | status | autostart [on|off] [--apply]   (autostart: macOS LaunchAgent)",
+    spec: { str: ["port"], bool: ["detach", "apply"] },
     async run(p, x) {
       const sub = p._[0];
+      if (sub === "autostart") {
+        const what = p._[1], apply = p.flags.apply === true;
+        if (!what) return void say(x, autostartStatus());
+        if (what === "off") return void say(x, autostartOff(apply));
+        if (what !== "on") throw new UsageError(this.usage);
+        return void say(x, autostartOn({ argv: [x.f.mcpCommand()[0], MAIN, "daemon", "start"], home: x.home, path: x.io.env.PATH ?? "/usr/bin:/bin", apply }));
+      }
       if (sub === "status") {
         const c = await HifzClient.connect(x.home);
         if (!c) { say(x, "hifz daemon: not running"); return 1; }
@@ -76,7 +84,7 @@ const COMMANDS: Record<string, Cmd> = {
       }
       if (sub !== "start") throw new UsageError(this.usage);
       const running = await HifzClient.connect(x.home);
-      if (running) { say(x, `hifz daemon: already running at ${running.url}`); return 1; }
+      if (running) { say(x, `hifz daemon: already running at ${running.url}`); return underLaunchd(x.io.env) ? 0 : 1; }
       const port = optNum(p, "port");
       if (p.flags.detach) {
         mkdirSync(x.home, { recursive: true });
@@ -101,7 +109,7 @@ const COMMANDS: Record<string, Cmd> = {
         const brains = await x.f.brains(core);
         const capture = await x.f.capture({ core, brains, adapters });
         const d = await startDaemon({ home: x.home, ...(port != null ? { port } : {}), core, adapters, brains, capture,
-          scanProcesses: () => x.f.scanProcesses(), mcpCommand: x.f.mcpCommand() });
+          embedder: x.f.embedder(core), scanProcesses: () => x.f.scanProcesses(), mcpCommand: x.f.mcpCommand() });
         say(x, `hifz daemon: listening on ${d.url} (pid ${process.pid})`);
         await (x.io.until ?? new Promise<void>((r) => { process.once("SIGINT", r); process.once("SIGTERM", r); }));
         await d.stop();

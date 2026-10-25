@@ -3,16 +3,24 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs
 import { tmpdir } from "os";
 import { join } from "path";
 import { createVault, migrateLegacy, openCore, type AgentAdapter, type HifzCore, type ModelChoice, type SessionEvent } from "@hifz/core";
-import { createBrains, extractCandidates, isLocalURL } from "@hifz/brains";
+import { createBrains, createEmbedder, extractCandidates, isLocalURL } from "@hifz/brains";
 import type { BrainRegistry, CaptureJob } from "@hifz/daemon";
 import { factories, setFactories } from "./factories.ts";
 
 type Task = "search" | "capture" | "embed";
 
 // model choices persist in $HIFZ_HOME/models.json over the config defaults
+const savedChoices = (file: string): Partial<Record<Task, ModelChoice>> => existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+
+function embedder(core: HifzCore) {
+  const choice = savedChoices(join(core.config.home, "models.json")).embed ?? core.config.models.embed;
+  if (!choice?.model) return null;
+  try { return createEmbedder(choice, core.config.providers); } catch { return null; }
+}
+
 function brainRegistry(core: HifzCore): BrainRegistry {
   const file = join(core.config.home, "models.json");
-  const saved: Partial<Record<Task, ModelChoice>> = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  const saved = savedChoices(file);
   const choices: Record<Task, ModelChoice> = { ...core.config.models, ...saved };
   const brains = createBrains(core.config, { mcpCommand: factories.mcpCommand() });
   return {
@@ -63,7 +71,12 @@ async function loadAdapters(): Promise<typeof import("@hifz/adapters")> {
 }
 
 setFactories({
-  openCore: (home) => openCore({ home }),
+  openCore(home) {
+    const core = openCore({ home });
+    core.setEmbedder(embedder(core));
+    return core;
+  },
+  embedder,
   adapters: async () => (await loadAdapters()).createAdapters(),
   brains: (core) => brainRegistry(core),
   capture: (d) => captureWorker(d),

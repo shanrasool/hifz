@@ -28,7 +28,7 @@ type Modal =
 const RESUME: Partial<Record<AgentId, (id: string) => string[]>> = { claude: (id) => ["--resume", id], codex: (id) => ["resume", id] };
 const SHELL = "/bin/zsh";
 
-/** Fallback when the daemon doesn't return a LaunchSpec: adapter flags from /v1/agents + the prompt. */
+/** Fallback when there is no daemon run (mock mode): adapter flags from /v1/agents + the prompt. */
 function buildLaunch(a: AgentInfo | undefined, agent: AgentId, mode: PermissionMode, prompt: string, model?: string) {
   const cmd = a?.bin ?? (agent === "cursor" ? "cursor-agent" : agent);
   const flags = a?.permissionModes.find((m) => m.mode === mode)?.flags ?? [];
@@ -110,10 +110,12 @@ export function App({ onReconnect }: { onReconnect: () => void }) {
 
   const startInteractive = useCallback(async (run: RunWithLaunch | null, agent: AgentId, mode: PermissionMode, prompt: string, cwd: string, model?: string) => {
     const a = agents.find((x) => x.id === agent);
-    const spec = run?.launch ?? { ...buildLaunch(a, agent, mode, prompt, model), env: run ? { HIFZ_RUN_PARENT: run.id } : {}, cwd };
+    // the daemon's adapter builds the real argv (permission flags, model, prompt quirks, HIFZ_* env)
+    const fromDaemon = run && !run.launch ? await api.runLaunch(run.id).catch(() => null) : null;
+    const spec = run?.launch ?? fromDaemon ?? { ...buildLaunch(a, agent, mode, prompt, model), env: run ? { HIFZ_RUN_PARENT: run.id } : {}, cwd };
     if (run) spawnedRuns.current.add(run.id);
     await spawnTab(`${agent} · ${cwd.split("/").pop() || cwd}`, spec.cmd, spec.args, spec.cwd || cwd, spec.env, run?.id);
-  }, [agents, spawnTab]);
+  }, [agents, api, spawnTab]);
 
   // Agent-requested interactive runs (agent_run with headless=false) open a terminal here once running.
   useEffect(() => {

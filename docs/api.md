@@ -9,7 +9,7 @@ Every request needs header `x-hifz-token: <token>` and Host `127.0.0.1:<port>` o
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
 | GET | /v1/health | | `{ok, version, uptimeMs, counts:{memories, chunks, docs}}` |
-| GET | /v1/search | `q, project?, area?, kind?, limit?(≤50), mode?=keyword\|hybrid, docs?=1` | `SearchHit[]` |
+| GET | /v1/search | `q, project?, area?, kind?, limit?(≤50), mode?=hybrid\|keyword, docs?=1` | `SearchHit[]` (hybrid = FTS + vectors fused by RRF when an embedder is configured, else keyword) |
 | GET | /v1/memories | `project?, kind?, status?=active, limit?` | `Memory[]` |
 | GET | /v1/memories/:id | | `Memory & {chain: MemoryRef[]}` |
 | POST | /v1/memories | `WriteInput` | `WriteResult` |
@@ -42,6 +42,8 @@ Every request needs header `x-hifz-token: <token>` and Host `127.0.0.1:<port>` o
 |---|---|---|---|
 | GET | /v1/models | | `{providers: ProviderInfo[], tasks: {search, capture, embed}}` |
 | PUT | /v1/models/:task | `ModelChoice` | updated choice |
+| GET | /v1/config/delegation | | `HifzConfig["delegation"]` |
+| PUT | /v1/config/delegation | partial policy `{maxDepth?(0..5), defaultMode?, allow?}` | policy (persisted in `$HIFZ_HOME/delegation.json` over config.toml). 403 `denied` for `autoRequiresApproval` changes or new `mode:"auto"` allow rules: the token is readable by every local agent, so loosening auto-mode approval stays a config.toml edit |
 | POST | /v1/ask | `{q, project?, model?: ModelChoice}` | `text/event-stream` of `AskEvent` |
 | GET | /v1/inbox | | `InboxItem[]` |
 | POST | /v1/inbox/:id/accept | `{edits?: Partial<WriteInput>}` | `WriteResult` |
@@ -49,6 +51,8 @@ Every request needs header `x-hifz-token: <token>` and Host `127.0.0.1:<port>` o
 | POST | /v1/capture | `{agent, sessionId, transcriptPath?, cwd}` | `{queued}` (called by hooks) |
 
 ## Events
+
+With `models.embed` set, the daemon embeds new memories and chunks in the background (at start, after writes and reindexes) and reports `index.progress` with `phase:"embed"`.
 
 `GET /v1/events` upgrades to WebSocket (token via `?token=`). Server pushes `HifzEvent` JSON: `memory.written`, `memory.closed`, `index.progress`, `agent.updated`, `run.created`, `run.updated`, `run.output`, `inbox.added`, `inbox.resolved`.
 

@@ -1,4 +1,4 @@
-import type { AgentAdapter, Brain, HifzCore, ModelChoice, ProcInfo } from "@hifz/core";
+import type { AgentAdapter, Brain, Embedder, HifzCore, ModelChoice, ProcInfo } from "@hifz/core";
 
 export type ModelTask = "search" | "capture" | "embed";
 export const MODEL_TASKS: ModelTask[] = ["search", "capture", "embed"];
@@ -20,6 +20,7 @@ export interface DaemonOptions {
   adapters: AgentAdapter[];
   brains: BrainRegistry;
   capture?: (job: CaptureJob) => Promise<void>;
+  embedder?: Embedder | null; // background-embeds new memories/chunks for hybrid search
   scanProcesses: () => ProcInfo[];
   mcpCommand?: string[]; // passed to brains in AskContext; default ["hifz", "mcp"]
   agentPollMs?: number; // default 3000

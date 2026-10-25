@@ -287,6 +287,7 @@ export function createMockApi(): Api {
       emit({ type: "run.updated", run });
       return structuredClone(run);
     },
+    runLaunch: async () => { throw new Error("mock: no launch spec"); },
     runOutput: async (id, since = 0) => { const t = output[id] ?? ""; return { text: t.slice(since), offset: t.length, done: runs.find((r) => r.id === id)?.status !== "running" }; },
     models: async () => structuredClone(models),
     setModel: async (task, choice) => { models = { ...models, tasks: { ...models.tasks, [task]: choice } }; return choice; },

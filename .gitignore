@@ -5,3 +5,5 @@ target/
 *.db-*
 .DS_Store
 app/src-tauri/gen/
+tasks/legacy/
+tasks/logs/

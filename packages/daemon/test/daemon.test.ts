@@ -9,14 +9,14 @@ import { fakeAdapter, fakeBrains, fakeCore } from "./fakes.ts";
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });
 
-async function setup(o: { delegation?: any; capture?: (j: CaptureJob) => Promise<void>; procs?: () => ProcInfo[]; adapter?: any } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "hifz-daemon-"));
+async function setup(o: { delegation?: any; capture?: (j: CaptureJob) => Promise<void>; procs?: () => ProcInfo[]; adapter?: any; embedder?: any; home?: string } = {}) {
+  const home = o.home ?? mkdtempSync(join(tmpdir(), "hifz-daemon-"));
   const proj = join(home, "proj");
   mkdirSync(join(proj, "api"), { recursive: true });
   const core = fakeCore(home, proj, o.delegation);
   const adapter = o.adapter ?? fakeAdapter();
   const brains = fakeBrains();
-  const d: DaemonHandle = await startDaemon({ home, port: 0, core, adapters: [adapter], brains, capture: o.capture,
+  const d: DaemonHandle = await startDaemon({ home, port: 0, core, adapters: [adapter], brains, capture: o.capture, embedder: o.embedder,
     scanProcesses: o.procs ?? (() => []), agentPollMs: 60_000, sessionPollMs: 60_000 });
   const client = new HifzClient(d.url, d.token);
   const events: HifzEvent[] = [];
@@ -69,6 +69,43 @@ describe("daemon", () => {
     const bad = new WebSocket(d.url.replace("http", "ws") + "/v1/events?token=x");
     await new Promise((r) => { bad.onerror = r; bad.onclose = r; });
     expect(bad.readyState).toBe(WebSocket.CLOSED);
+  });
+
+  test("delegation config: get, put persists, auto loosening denied", async () => {
+    const { home, client, d } = await setup({ delegation: { allow: [{ from: "*", to: "codex", mode: "auto" }] } });
+    const put = (b: unknown) => fetch(d.url + "/v1/config/delegation", { method: "PUT", headers: { "x-hifz-token": d.token, "content-type": "application/json" }, body: JSON.stringify(b) });
+    const cur = await (await fetch(d.url + "/v1/config/delegation", { headers: { "x-hifz-token": d.token } })).json();
+    expect(cur.maxDepth).toBe(2);
+    const next = { ...cur, maxDepth: 1, allow: [...cur.allow, { from: "claude", to: "agy", mode: "accept-edits", sameProject: true }] };
+    expect((await put(next)).status).toBe(200);
+    expect(JSON.parse(readFileSync(join(home, "delegation.json"), "utf8")).maxDepth).toBe(1);
+    expect((await put({ ...next, autoRequiresApproval: false })).status).toBe(403);
+    expect((await put({ ...next, allow: [...next.allow, { from: "claude", to: "codex", mode: "auto" }] })).status).toBe(403);
+    expect((await put({ ...next, maxDepth: 9 })).status).toBe(400);
+    // an existing config.toml auto rule may be kept or removed
+    expect((await put({ ...next, allow: next.allow.slice(1) })).status).toBe(200);
+    // the policy applies to new runs
+    const r = await client.createRun({ agent: "claude", prompt: "x", cwd: home, mode: "default" });
+    const child = await client.createRun({ agent: "claude", prompt: "x", cwd: home, parentRunId: r.id });
+    await expect(client.createRun({ agent: "claude", prompt: "x", cwd: home, parentRunId: child.id })).rejects.toThrow(/maxDepth 1/);
+  });
+
+  test("delegation overlay survives a restart", async () => {
+    const first = await setup();
+    await fetch(first.d.url + "/v1/config/delegation", { method: "PUT", headers: { "x-hifz-token": first.d.token, "content-type": "application/json" }, body: JSON.stringify({ maxDepth: 0 }) });
+    await first.d.stop();
+    const again = await setup({ home: first.home });
+    expect(again.core.config.delegation.maxDepth).toBe(0);
+  });
+
+  test("embedder: background embedPending at start and after writes", async () => {
+    const embedder = { id: "fake:e", dims: 2, embed: async (t: string[]) => t.map(() => new Float32Array(2)) };
+    let calls = 0;
+    const { core, client, events } = await setup({ embedder });
+    (core as any).embedPending = async (_e: unknown, prog?: (d: number, t: number) => void) => { calls++; prog?.(1, 1); return 1; };
+    await client.write({ key: "k", body: "b", kind: "fact", project: "proj" } as any);
+    await waitFor(() => calls >= 1);
+    await waitFor(() => events.some((e) => e.type === "index.progress" && e.phase === "embed"));
   });
 
   test("health, unknown route, method not allowed", async () => {
