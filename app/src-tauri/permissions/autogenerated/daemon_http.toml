@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-daemon-http"
+description = "Enables the daemon_http command without any pre-configured scope."
+commands.allow = ["daemon_http"]
+
+[[permission]]
+identifier = "deny-daemon-http"
+description = "Denies the daemon_http command without any pre-configured scope."
+commands.deny = ["daemon_http"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-popout-ghostty"
+description = "Enables the popout_ghostty command without any pre-configured scope."
+commands.allow = ["popout_ghostty"]
+
+[[permission]]
+identifier = "deny-popout-ghostty"
+description = "Denies the popout_ghostty command without any pre-configured scope."
+commands.deny = ["popout_ghostty"]

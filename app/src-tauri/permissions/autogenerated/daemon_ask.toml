@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-daemon-ask"
+description = "Enables the daemon_ask command without any pre-configured scope."
+commands.allow = ["daemon_ask"]
+
+[[permission]]
+identifier = "deny-daemon-ask"
+description = "Denies the daemon_ask command without any pre-configured scope."
+commands.deny = ["daemon_ask"]
