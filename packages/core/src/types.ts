@@ -169,6 +169,7 @@ export interface InboxItem {
   evidence: string; // short transcript excerpt (redacted)
   session: { agent: string; id: string; cwd: string };
   supersedesHint?: string; // existing memory id it would replace
+  action?: "write" | "close"; // close = accept marks supersedesHint done instead of writing (default write)
 }
 export interface InboxStore {
   list(): InboxItem[];
@@ -307,6 +308,7 @@ export interface Brain {
   info(): Promise<ProviderInfo>;
   complete(req: { model: string; messages: ChatMessage[]; json?: boolean; maxTokens?: number; signal?: AbortSignal }): Promise<string>;
   ask(req: { q: string; model: string; project?: string }, ctx: AskContext): AsyncIterable<AskEvent>;
+  dispose?(): Promise<void> | void; // stop any server the brain spawned (e.g. opencode serve)
 }
 
 // ---------- events (daemon → clients over WS) ----------
