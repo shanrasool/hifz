@@ -12,6 +12,9 @@
     "packages/adapters": {
       "name": "@hifz/adapters",
       "version": "0.1.0",
+      "dependencies": {
+        "@hifz/core": "workspace:*",
+      },
     },
     "packages/brains": {
       "name": "@hifz/brains",
@@ -23,6 +26,16 @@
     "packages/cli": {
       "name": "@hifz/cli",
       "version": "0.1.0",
+      "bin": {
+        "hifz": "src/main.ts",
+      },
+      "dependencies": {
+        "@hifz/adapters": "workspace:*",
+        "@hifz/brains": "workspace:*",
+        "@hifz/core": "workspace:*",
+        "@hifz/daemon": "workspace:*",
+        "@hifz/mcp": "workspace:*",
+      },
     },
     "packages/core": {
       "name": "@hifz/core",
@@ -31,10 +44,17 @@
     "packages/daemon": {
       "name": "@hifz/daemon",
       "version": "0.1.0",
+      "dependencies": {
+        "@hifz/core": "workspace:*",
+      },
     },
     "packages/mcp": {
       "name": "@hifz/mcp",
       "version": "0.1.0",
+      "dependencies": {
+        "@hifz/core": "workspace:*",
+        "@hifz/daemon": "workspace:*",
+      },
     },
   },
   "packages": {

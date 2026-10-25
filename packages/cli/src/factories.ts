@@ -1,0 +1,36 @@
+// Where the CLI gets real core / adapters / brains. The integrator wires the real implementations here
+// (or calls setFactories() before main()); tests inject fakes the same way.
+import { join } from "path";
+import { HifzError } from "@hifz/core";
+import type { AgentAdapter, HifzCore, ProcInfo } from "@hifz/core";
+import { psScan, type BrainRegistry, type CaptureJob } from "@hifz/daemon";
+
+export interface Factories {
+  openCore(home: string): HifzCore | Promise<HifzCore>;
+  adapters(): AgentAdapter[] | Promise<AgentAdapter[]>;
+  brains(core: HifzCore): BrainRegistry | Promise<BrainRegistry>;
+  // auto-capture worker for the daemon; undefined = capture disabled
+  capture(d: { core: HifzCore; brains: BrainRegistry; adapters: AgentAdapter[] }):
+    ((job: CaptureJob) => Promise<void>) | undefined | Promise<((job: CaptureJob) => Promise<void>) | undefined>;
+  scanProcesses(): ProcInfo[];
+  migrate(o: { from: string; dryRun: boolean; core: HifzCore }): unknown | Promise<unknown>;
+  mcpCommand(): string[]; // how agents start `hifz mcp`
+}
+
+const notWired = (name: string) => (): never => {
+  throw new HifzError("unavailable", `${name} is not wired into this build (integrator: setFactories({ ${name} }) in packages/cli/src/factories.ts)`);
+};
+
+export const MAIN = join(import.meta.dir, "main.ts");
+
+export const factories: Factories = {
+  openCore: notWired("openCore"),
+  adapters: notWired("adapters"),
+  brains: notWired("brains"),
+  capture: () => undefined,
+  scanProcesses: psScan,
+  migrate: notWired("migrate"),
+  mcpCommand: () => [process.execPath, MAIN, "mcp"],
+};
+
+export function setFactories(p: Partial<Factories>) { Object.assign(factories, p); }

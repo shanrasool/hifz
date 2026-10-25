@@ -1,0 +1,387 @@
+// `hifz` commands. Thin client: talks to the daemon, falls back to in-process core where that makes sense.
+import { spawn } from "child_process";
+import { existsSync, mkdirSync, openSync, unlinkSync } from "fs";
+import { join, resolve } from "path";
+import { HifzError } from "@hifz/core";
+import type { AskEvent, Kind, PermissionMode, Status } from "@hifz/core";
+import { HifzClient, MODEL_TASKS, startDaemon, type ModelTask } from "@hifz/daemon";
+import {
+  agentLines, chunkText, clip, closeText, connectBackend, hifzHome, hitsText, memoryLine, memoryText, runLine, runMcpServer, writeText,
+  type Backend,
+} from "@hifz/mcp";
+import { optNum, optStr, parseArgs, UsageError, type ArgSpec, type Parsed } from "./args.ts";
+import { factories as defaultFactories, MAIN, type Factories } from "./factories.ts";
+import { hookStart, hookStop } from "./hooks.ts";
+
+export interface Io {
+  out(s: string): void;
+  err(s: string): void;
+  stdin(): Promise<string>;
+  env: Record<string, string | undefined>;
+  cwd: string;
+  factories?: Factories;
+  until?: Promise<unknown>; // `daemon start` runs until this resolves (default: SIGINT/SIGTERM)
+}
+
+interface Cmd { usage: string; spec?: ArgSpec; run(p: Parsed, x: Ctx): Promise<number | void> }
+interface Ctx { io: Io; home: string; f: Factories; backend(): Promise<Backend> }
+
+const say = (x: Ctx, s: string) => x.io.out(s.endsWith("\n") ? s : s + "\n");
+const need = (v: string | undefined, usage: string): string => { if (!v) throw new UsageError(usage); return v; };
+
+async function daemonClient(x: Ctx, what: string): Promise<HifzClient> {
+  const c = await HifzClient.connect(x.home);
+  if (!c) throw new HifzError("unavailable", `${what} needs the hifz daemon (start it: hifz daemon start)`);
+  return c;
+}
+
+function renderAsk(x: Ctx, evs: AsyncIterable<AskEvent>) {
+  return (async () => {
+    let wrote = false, cites: string[] = [];
+    for await (const e of evs) {
+      if (e.type === "status" || e.type === "tool") x.io.err(`· ${e.type === "status" ? e.text : `${e.name} ${clip(e.input, 80)}`}\n`);
+      else if (e.type === "delta") { x.io.out(e.text); wrote = true; }
+      else if (e.type === "citations") cites = e.ids;
+      else if (e.type === "done" && !wrote) { x.io.out(e.text); wrote = true; }
+      else if (e.type === "error") throw new HifzError("unavailable", e.error);
+    }
+    x.io.out("\n" + (cites.length ? `cited: ${cites.join(" ")}\n` : ""));
+  })();
+}
+
+const COMMANDS: Record<string, Cmd> = {
+  daemon: {
+    usage: "hifz daemon start [--port N] [--detach] | stop | status",
+    spec: { str: ["port"], bool: ["detach"] },
+    async run(p, x) {
+      const sub = p._[0];
+      if (sub === "status") {
+        const c = await HifzClient.connect(x.home);
+        if (!c) { say(x, "hifz daemon: not running"); return 1; }
+        const h = await c.health(), info = HifzClient.readInfo(x.home)!;
+        say(x, `hifz daemon: running ${c.url} pid ${info.pid} v${h.version} up ${Math.round(h.uptimeMs / 1000)}s — ${h.counts.memories} memories, ${h.counts.docs} docs, ${h.counts.chunks} chunks`);
+        return 0;
+      }
+      if (sub === "stop") {
+        const info = HifzClient.readInfo(x.home);
+        if (!info) { say(x, "hifz daemon: not running"); return 0; }
+        try { process.kill(info.pid, "SIGTERM"); } catch {
+          try { unlinkSync(join(x.home, "daemon.json")); } catch {}
+          say(x, "hifz daemon: not running (removed stale daemon.json)");
+          return 0;
+        }
+        for (let i = 0; i < 100 && existsSync(join(x.home, "daemon.json")); i++) await Bun.sleep(100);
+        say(x, existsSync(join(x.home, "daemon.json")) ? `hifz daemon: sent SIGTERM to ${info.pid}, still shutting down` : "hifz daemon: stopped");
+        return 0;
+      }
+      if (sub !== "start") throw new UsageError(this.usage);
+      const running = await HifzClient.connect(x.home);
+      if (running) { say(x, `hifz daemon: already running at ${running.url}`); return 1; }
+      const port = optNum(p, "port");
+      if (p.flags.detach) {
+        mkdirSync(x.home, { recursive: true });
+        const log = openSync(join(x.home, "daemon.log"), "a");
+        const child = spawn(process.execPath, [MAIN, "daemon", "start", ...(port != null ? ["--port", String(port)] : [])], {
+          detached: true, stdio: ["ignore", log, log], env: { ...process.env, ...x.io.env, HIFZ_HOME: x.home } as NodeJS.ProcessEnv,
+        });
+        let exited = false;
+        child.once("exit", () => { exited = true; });
+        child.unref();
+        for (let i = 0; i < 100 && !exited; i++) {
+          const c = await HifzClient.connect(x.home);
+          if (c) { say(x, `hifz daemon: started ${c.url} (pid ${child.pid}, log ${join(x.home, "daemon.log")})`); return 0; }
+          await Bun.sleep(100);
+        }
+        x.io.err(`hifz daemon: did not come up; see ${join(x.home, "daemon.log")}\n`);
+        return 1;
+      }
+      const core = await x.f.openCore(x.home);
+      try {
+        const adapters = await x.f.adapters();
+        const brains = await x.f.brains(core);
+        const capture = await x.f.capture({ core, brains, adapters });
+        const d = await startDaemon({ home: x.home, ...(port != null ? { port } : {}), core, adapters, brains, capture,
+          scanProcesses: () => x.f.scanProcesses(), mcpCommand: x.f.mcpCommand() });
+        say(x, `hifz daemon: listening on ${d.url} (pid ${process.pid})`);
+        await (x.io.until ?? new Promise<void>((r) => { process.once("SIGINT", r); process.once("SIGTERM", r); }));
+        await d.stop();
+        say(x, "hifz daemon: stopped");
+      } finally { core.shutdown(); }
+    },
+  },
+
+  mcp: {
+    usage: "hifz mcp   (stdio MCP server for agents)",
+    async run(_p, x) { await runMcpServer({ home: x.home, env: x.io.env, openCore: () => x.f.openCore(x.home) }); },
+  },
+
+  search: {
+    usage: "hifz search <query> [--project p] [--area a] [--kind k] [--limit n] [--mode keyword|hybrid] [--no-docs]",
+    spec: { str: ["project", "area", "kind", "limit", "mode"], bool: ["docs"] },
+    async run(p, x) {
+      const q = need(p._.join(" ").trim(), this.usage);
+      const mode = optStr(p, "mode");
+      if (mode && mode !== "keyword" && mode !== "hybrid") throw new UsageError("--mode keyword|hybrid");
+      const hits = await (await x.backend()).search(q, { project: optStr(p, "project"), area: optStr(p, "area"), kind: optStr(p, "kind") as Kind | undefined,
+        limit: optNum(p, "limit") ?? 10, mode: mode as "keyword" | "hybrid" | undefined, docs: p.flags.docs === false ? false : undefined, cwd: x.io.cwd });
+      say(x, hitsText(hits));
+    },
+  },
+
+  ask: {
+    usage: "hifz ask <question> [--project p]",
+    spec: { str: ["project"] },
+    async run(p, x) {
+      const q = need(p._.join(" ").trim(), this.usage), project = optStr(p, "project");
+      const c = await HifzClient.connect(x.home);
+      if (c) return void await renderAsk(x, c.ask({ q, ...(project ? { project } : { cwd: x.io.cwd }) }));
+      const core = await x.f.openCore(x.home);
+      try {
+        const brains = await x.f.brains(core), choice = brains.choice("search"), brain = brains.get(choice.provider);
+        if (!brain) throw new HifzError("bad_input", `search model provider '${choice.provider}' not configured`);
+        await renderAsk(x, brain.ask({ q, model: choice.model, ...(project ? { project } : {}) },
+          { core, mcpCommand: x.f.mcpCommand(), here: project ? { project, area: "" } : core.scopeOf(x.io.cwd) }));
+      } finally { core.shutdown(); }
+    },
+  },
+
+  get: {
+    usage: "hifz get <m12|c345> [around]",
+    async run(p, x) {
+      const id = need(p._[0], this.usage), b = await x.backend();
+      if (/^c\d+$/.test(id)) { const around = Math.min(+(p._[1] ?? 0) || 0, 3); return void say(x, chunkText(await b.chunk(id, around), around)); }
+      if (!/^m[0-9a-z]+$/.test(id)) throw new UsageError("id: m12 | c345");
+      say(x, memoryText(await b.memory(id)));
+    },
+  },
+
+  write: {
+    usage: "hifz write --kind <kind> [--key k] [--project p] [--area a] [--tags t1,t2] <body>",
+    spec: { str: ["kind", "key", "project", "area", "tags"] },
+    async run(p, x) {
+      const kind = need(optStr(p, "kind"), this.usage) as Kind, body = need(p._.join(" ").trim(), this.usage);
+      const r = await (await x.backend()).write({
+        kind, body, key: optStr(p, "key"), project: optStr(p, "project"), area: optStr(p, "area"), tags: optStr(p, "tags"),
+        source: { agent: x.io.env.HIFZ_AGENT || "cli", via: "cli" },
+      }, x.io.cwd);
+      say(x, writeText(r));
+    },
+  },
+
+  close: {
+    usage: "hifz close <id> <done|superseded|deleted|active>",
+    async run(p, x) {
+      const [id, status] = p._;
+      if (!id || !status) throw new UsageError(this.usage);
+      say(x, closeText(await (await x.backend()).close(id, status as Status)));
+    },
+  },
+
+  list: {
+    usage: "hifz list [--project p] [--kind k] [--status active|superseded|done|deleted] [--limit n]",
+    spec: { str: ["project", "kind", "status", "limit"] },
+    async run(p, x) {
+      const ms = await (await x.backend()).memories({ project: optStr(p, "project"), kind: optStr(p, "kind") as Kind | undefined,
+        status: (optStr(p, "status") ?? "active") as Status, limit: optNum(p, "limit") });
+      say(x, ms.map((m) => memoryLine(m)).join("\n") || "no memories");
+    },
+  },
+
+  brief: {
+    usage: "hifz brief [dir]",
+    async run(p, x) { say(x, (await (await x.backend()).brief({ cwd: resolve(x.io.cwd, p._[0] ?? ".") })).text); },
+  },
+
+  reindex: {
+    usage: "hifz reindex [project] [--full]",
+    spec: { bool: ["full"] },
+    async run(p, x) {
+      const r = await (await x.backend()).reindex({ ...(p._[0] ? { project: p._[0] } : {}), ...(p.flags.full ? { full: true } : {}) });
+      say(x, `seen ${r.seen} changed ${r.changed} removed ${r.removed} memories ${r.memories} embedded ${r.embedded} (${r.ms} ms)`);
+    },
+  },
+
+  migrate: {
+    usage: "hifz migrate --from <legacy mem.db> [--dry-run]",
+    spec: { str: ["from"], bool: ["dry-run"] },
+    async run(p, x) {
+      const from = resolve(x.io.cwd, need(optStr(p, "from"), this.usage));
+      if (!existsSync(from)) throw new HifzError("bad_input", `${from} not found`);
+      const dryRun = p.flags["dry-run"] === true;
+      if (!dryRun && (await HifzClient.connect(x.home))) throw new HifzError("conflict", "stop the daemon first (hifz daemon stop): migrate writes the vault directly");
+      const core = await x.f.openCore(x.home);
+      try {
+        const r = await x.f.migrate({ from, dryRun, core });
+        say(x, typeof r === "string" ? r : JSON.stringify(r, null, 2));
+      } finally { core.shutdown(); }
+    },
+  },
+
+  agents: {
+    usage: "hifz agents   (installed agents, wiring, live sessions)",
+    async run(_p, x) {
+      const c = await HifzClient.connect(x.home);
+      if (c) return void say(x, agentLines(await c.agents(true)));
+      const list = await Promise.all((await x.f.adapters()).map(async (a) => {
+        const [d, wiring] = await Promise.all([a.detect(), a.wiring().catch(() => ({ mcp: false, rules: false, hooks: null, details: [] }))]);
+        return { id: a.id, label: a.label, installed: d.installed, version: d.version, wiring, live: [], permissionModes: a.permissionModes };
+      }));
+      say(x, agentLines(list) + "\n(daemon not running: no live sessions)");
+    },
+  },
+
+  run: {
+    usage: "hifz run <agent> \"<prompt>\" [--mode default|plan|accept-edits|auto] [--headless] [--model m] [--cwd dir]",
+    spec: { str: ["mode", "model", "cwd"], bool: ["headless"] },
+    async run(p, x) {
+      const [agent, ...rest] = p._;
+      const prompt = rest.join(" ");
+      if (!agent || !prompt) throw new UsageError(this.usage);
+      const mode = optStr(p, "mode") as PermissionMode | undefined;
+      if (mode && !["default", "plan", "accept-edits", "auto"].includes(mode)) throw new UsageError("--mode default|plan|accept-edits|auto");
+      const c = await daemonClient(x, "hifz run");
+      let r = await c.createRun({
+        agent: agent as any, prompt, cwd: resolve(x.io.cwd, optStr(p, "cwd") ?? "."), headless: p.flags.headless === true,
+        requestedBy: x.io.env.HIFZ_AGENT || "cli", requesterCwd: x.io.cwd,
+        ...(mode ? { mode } : {}), ...(optStr(p, "model") ? { model: optStr(p, "model") } : {}),
+        ...(x.io.env.HIFZ_RUN_PARENT ? { parentRunId: x.io.env.HIFZ_RUN_PARENT } : {}),
+      });
+      x.io.err(runLine(r) + "\n");
+      if (r.status === "pending_approval") { x.io.err("awaiting approval in the hifz app\n"); return 0; }
+      if (!r.req.headless) { x.io.err("opens in a hifz app terminal\n"); return 0; }
+      let off = 0;
+      for (;;) {
+        const o = await c.runOutput(r.id, off);
+        if (o.text) x.io.out(o.text);
+        off = o.offset;
+        if (o.done) break;
+        if (!o.text) await Bun.sleep(300);
+      }
+      r = await c.run(r.id);
+      x.io.err(runLine(r) + "\n");
+      return r.status === "exited" ? 0 : r.exitCode || 1;
+    },
+  },
+
+  inbox: {
+    usage: "hifz inbox [accept <id> | reject <id>]",
+    async run(p, x) {
+      const [sub, id] = p._, b = await x.backend();
+      if (sub === "accept") return void say(x, writeText(await b.acceptInbox(need(id, this.usage))));
+      if (sub === "reject") { await b.rejectInbox(need(id, this.usage)); return void say(x, `${id} rejected`); }
+      if (sub) throw new UsageError(this.usage);
+      const items = await b.inbox();
+      say(x, items.map((i) => `${i.id} ${i.confidence.toFixed(2)} ${i.candidate.kind}${i.candidate.key ? ":" + i.candidate.key : ""} ${clip(i.candidate.body, 140)}` +
+        ` — ${i.session.agent}${i.supersedesHint ? ` (replaces ${i.supersedesHint})` : ""}`).join("\n") || "inbox empty");
+    },
+  },
+
+  models: {
+    usage: "hifz models [set <search|capture|embed> <provider> <model>]",
+    async run(p, x) {
+      const [sub, task, provider, model] = p._;
+      if (sub && sub !== "set") throw new UsageError(this.usage);
+      if (sub === "set" && (!MODEL_TASKS.includes(task as ModelTask) || !provider || !model)) throw new UsageError(this.usage);
+      const c = await HifzClient.connect(x.home);
+      if (sub === "set") {
+        if (c) { const r = await c.setModel(task as ModelTask, { provider, model }); return void say(x, `${task}: ${r.provider}/${r.model}`); }
+        const core = await x.f.openCore(x.home);
+        try {
+          const brains = await x.f.brains(core);
+          if (!brains.get(provider)) throw new HifzError("bad_input", `unknown provider '${provider}'`);
+          brains.setChoice(task as ModelTask, { provider, model });
+          return void say(x, `${task}: ${provider}/${model}`);
+        } finally { core.shutdown(); }
+      }
+      let data: { providers: { id: string; kind: string; available: boolean; models: { id: string }[]; error?: string }[]; tasks: Record<string, { provider: string; model: string }> };
+      if (c) data = await c.models();
+      else {
+        const core = await x.f.openCore(x.home);
+        try {
+          const brains = await x.f.brains(core);
+          data = {
+            providers: await Promise.all(brains.list().map((b) => b.info().catch((e: any) => ({ id: b.id, kind: b.kind, available: false, models: [], error: String(e?.message ?? e) })))),
+            tasks: Object.fromEntries(MODEL_TASKS.map((t) => [t, brains.choice(t)])),
+          };
+        } finally { core.shutdown(); }
+      }
+      const lines = MODEL_TASKS.map((t) => `${t}: ${data.tasks[t]?.provider}/${data.tasks[t]?.model}`);
+      for (const pr of data.providers)
+        lines.push(`${pr.id} (${pr.kind}) ${pr.available ? "available" : "unavailable" + (pr.error ? ": " + clip(pr.error, 80) : "")}` +
+          (pr.models.length ? " — " + pr.models.map((m) => m.id).slice(0, 12).join(", ") : ""));
+      say(x, lines.join("\n"));
+    },
+  },
+
+  init: {
+    usage: "hifz init [--apply]   (wire hifz MCP + rules + hooks into installed agents; dry run unless --apply)",
+    spec: { bool: ["apply"] },
+    async run(p, x) {
+      const apply = p.flags.apply === true, mcpCommand = x.f.mcpCommand();
+      const out: string[] = [];
+      for (const a of await x.f.adapters()) {
+        const d = await a.detect();
+        if (!d.installed) { out.push(`${a.id}: not installed, skipped`); continue; }
+        const changes = await a.install({ dryRun: !apply, mcpCommand });
+        out.push(`${a.id}:` + (changes.length ? "" : " nothing to do"));
+        for (const ch of changes) out.push(`  ${ch.action} ${ch.file} — ${ch.summary}${ch.backup ? ` (backup ${ch.backup})` : ""}`);
+      }
+      out.push(apply ? "applied." : "dry run: nothing written. Re-run with --apply to write these changes.");
+      say(x, out.join("\n"));
+    },
+  },
+
+  hook: {
+    usage: "hifz hook claude-start | claude-stop   (Claude Code SessionStart / Stop hooks; JSON on stdin)",
+    async run(p, x) {
+      const sub = p._[0];
+      if (sub !== "claude-start" && sub !== "claude-stop") throw new UsageError(this.usage);
+      const stdin = await x.io.stdin().catch(() => "");
+      const out = sub === "claude-start" ? await hookStart(stdin, x.io.cwd, x.backend) : await hookStop(stdin, x.io.cwd, x.home, x.backend);
+      if (out) x.io.out(out);
+    },
+  },
+};
+
+export const HELP = "hifz — local-first memory + control room for coding agents\n\ncommands:\n" +
+  Object.values(COMMANDS).map((c) => "  " + c.usage).join("\n") + "\n\nhifz <command> --help for details. Data home: $HIFZ_HOME (default ~/.hifz).";
+
+export function defaultIo(): Io {
+  return {
+    out: (s) => { process.stdout.write(s); },
+    err: (s) => { process.stderr.write(s); },
+    stdin: () => Bun.stdin.text(),
+    env: process.env,
+    cwd: process.cwd(),
+  };
+}
+
+export async function main(argv: string[], io: Io = defaultIo()): Promise<number> {
+  const [name, ...rest] = argv;
+  if (!name || name === "--help" || name === "-h" || name === "help") {
+    const c = rest[0] && COMMANDS[rest[0]];
+    io.out((c ? c.usage : HELP) + "\n");
+    return 0;
+  }
+  if (name === "--version" || name === "-v") { io.out("hifz 0.1.0\n"); return 0; }
+  const cmd = COMMANDS[name];
+  if (!cmd) { io.err(`hifz: unknown command '${name}'\n${HELP}\n`); return 2; }
+  const home = hifzHome(io.env), f = io.factories ?? defaultFactories;
+  let backend: Promise<Backend> | null = null;
+  const x: Ctx = {
+    io, home, f,
+    backend: () => (backend ??= connectBackend({ home, openCore: () => f.openCore(home) })),
+  };
+  try {
+    const p = parseArgs(rest, cmd.spec);
+    if (p.flags.help) { io.out(cmd.usage + "\n"); return 0; }
+    return (await cmd.run(p, x)) ?? 0;
+  } catch (e: any) {
+    if (e instanceof UsageError) { io.err(`hifz ${name}: ${e.message}\nusage: ${cmd.usage}\n`); return 2; }
+    io.err(`hifz ${name}: ${e?.message ?? e}\n`);
+    return 1;
+  } finally {
+    // a fallback core opened for this command is ours to close
+    if (backend) { const b = await (backend as Promise<Backend>).catch(() => null); b?.core?.shutdown(); }
+  }
+}

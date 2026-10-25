@@ -1,0 +1,223 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { HifzClient } from "@hifz/daemon";
+import { main, parseArgs, UsageError, factories as realFactories, type Factories, type Io } from "../src/index.ts";
+import { fakeAdapter, fakeBrains, fakeCore } from "../../daemon/test/fakes.ts";
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });
+
+function env() {
+  const home = mkdtempSync(join(tmpdir(), "hifz-cli-"));
+  const proj = join(home, "proj");
+  mkdirSync(join(proj, "api"), { recursive: true });
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  const core = fakeCore(home, proj);
+  const adapter = fakeAdapter();
+  const brains = fakeBrains();
+  const migrated: unknown[] = [];
+  const f: Factories = {
+    ...realFactories,
+    openCore: () => core, adapters: () => [adapter], brains: () => brains, capture: () => undefined,
+    scanProcesses: () => [], migrate: (o) => { migrated.push(o); return { imported: 3, dryRun: o.dryRun }; }, mcpCommand: () => ["hifz", "mcp"],
+  };
+  return { home, proj, core, adapter, brains, f, migrated };
+}
+
+async function run(argv: string[], e: ReturnType<typeof env>, o: { stdin?: string; cwd?: string; env?: Record<string, string>; until?: Promise<unknown> } = {}) {
+  let out = "", err = "";
+  const io: Io = {
+    out: (s) => { out += s; }, err: (s) => { err += s; }, stdin: async () => o.stdin ?? "",
+    env: { HIFZ_HOME: e.home, ...o.env }, cwd: o.cwd ?? e.proj, factories: e.f, until: o.until,
+  };
+  const code = await main(argv, io);
+  return { code, out, err };
+}
+
+// run `hifz daemon start` in-process until the returned stop() is called
+async function daemon(e: ReturnType<typeof env>) {
+  let release!: () => void;
+  const until = new Promise<void>((r) => (release = r));
+  const done = run(["daemon", "start", "--port", "0"], e, { until });
+  let c: HifzClient | null = null;
+  for (let i = 0; i < 100 && !c; i++) { c = await HifzClient.connect(e.home); if (!c) await Bun.sleep(20); }
+  if (!c) throw new Error("daemon did not start");
+  const stop = async () => { release(); return done; };
+  cleanups.push(async () => { release(); await done; });
+  return { c, stop };
+}
+
+describe("args", () => {
+  test("flags, values, booleans, negation, --", () => {
+    const p = parseArgs(["a", "--kind", "todo", "--key=x y", "--full", "--no-docs", "b", "--", "--literal"], { str: ["kind", "key"], bool: ["full", "docs"] });
+    expect(p._).toEqual(["a", "b", "--literal"]);
+    expect(p.flags).toEqual({ kind: "todo", key: "x y", full: true, docs: false });
+    expect(parseArgs(["-h"]).flags.help).toBe(true);
+    expect(() => parseArgs(["--nope"])).toThrow(UsageError);
+    expect(() => parseArgs(["--kind"], { str: ["kind"] })).toThrow("needs a value");
+    expect(() => parseArgs(["--full=1"], { bool: ["full"] })).toThrow("takes no value");
+  });
+});
+
+describe("cli", () => {
+  test("help, per-command help, unknown command, usage errors", async () => {
+    const e = env();
+    const h = await run(["--help"], e);
+    expect(h.code).toBe(0);
+    for (const c of ["daemon start", "mcp", "search", "ask", "get", "write", "close", "list", "brief", "reindex", "migrate", "agents", "run", "inbox", "models", "init", "hook claude-start"])
+      expect(h.out).toContain("hifz " + c);
+    expect((await run(["write", "--help"], e)).out).toContain("hifz write --kind");
+    expect((await run(["help", "run"], e)).out).toContain("hifz run <agent>");
+    expect((await run(["frobnicate"], e)).code).toBe(2);
+    const u = await run(["write", "no kind"], e);
+    expect(u.code).toBe(2);
+    expect(u.err).toContain("usage: hifz write");
+    expect((await run(["search", "--bogus"], e)).err).toContain("unknown flag --bogus");
+    expect((await run(["search", "x", "--mode", "fuzzy"], e)).code).toBe(2);
+  });
+
+  test("memory commands fall back to core when no daemon", async () => {
+    const e = env();
+    const w = await run(["write", "--kind", "status", "--tags", "a,b", "auth", "is", "half", "done"], e, { cwd: join(e.proj, "api"), env: { HIFZ_AGENT: "codex" } });
+    expect(w).toMatchObject({ code: 0, out: "m1 saved\n" });
+    expect(e.core.mems.get("m1")).toMatchObject({ area: "api", tags: ["a", "b"], source: { agent: "codex", via: "cli" } });
+    expect((await run(["search", "auth"], e)).out).toMatch(/^m1 demo\/api status:status-api \(\d{4}-\d\d-\d\d\) auth is half done\n$/);
+    expect((await run(["get", "m1"], e)).out).toContain("m1 [active] demo/api");
+    expect((await run(["get", "c7", "2"], e)).out).toBe("demo/README.md:3\nchunk body 2\n");
+    expect((await run(["get", "m42"], e))).toMatchObject({ code: 1 });
+    expect((await run(["list", "--project", "demo"], e)).out).toBe("m1 demo/api status:status-api auth is half done\n");
+    expect((await run(["brief", "api"], e)).out).toBe("HIFZ demo/api — 1 memories\n");
+    expect((await run(["reindex", "--full"], e)).out).toContain("seen 1");
+    expect(e.core.reindexed).toEqual([{ full: true }]);
+    expect((await run(["close", "m1", "done"], e)).out).toBe("m1 -> done\n");
+    expect((await run(["list"], e)).out).toBe("no memories\n");
+    const sec = await run(["write", "--kind", "fact", "sk-abcdefghijklmnopqrstuvwxyz"], e);
+    expect(sec.code).toBe(1);
+    expect(sec.err).toContain("secret");
+  });
+
+  test("ask falls back to an in-process brain", async () => {
+    const e = env();
+    e.core.write({ kind: "fact", body: "phoenix perps", project: "demo" });
+    const r = await run(["ask", "phoenix"], e);
+    expect(r.out).toBe("answer for phoenix [m1]\ncited: m1\n");
+    expect(r.err).toContain("searching 'phoenix'");
+  });
+
+  test("daemon start/status/stop-path + daemon-backed commands", async () => {
+    const e = env();
+    expect((await run(["daemon", "status"], e)).code).toBe(1);
+    const { c, stop } = await daemon(e);
+    const st = await run(["daemon", "status"], e);
+    expect(st.code).toBe(0);
+    expect(st.out).toContain("running http://127.0.0.1:");
+    expect((await run(["daemon", "start", "--port", "0"], e)).code).toBe(1); // already running
+
+    expect((await run(["write", "--kind", "decision", "--key", "perps", "use phoenix"], e)).out).toBe("m1 saved\n");
+    expect(e.core.mems.get("m1")?.source.via).toBe("cli");
+    expect((await run(["search", "phoenix"], e)).out).toContain("m1 demo decision:perps");
+    expect((await run(["ask", "phoenix"], e)).out).toBe("answer for phoenix [m1]\ncited: m1\n");
+    expect((await run(["agents"], e)).out).toContain("claude installed 1.0 mcp=y");
+
+    const r = await run(["run", "claude", "say", "hi", "--headless"], e, { env: { HIFZ_AGENT: "codex" } });
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^ran: say hi parent=r\S+\n$/);
+    expect(r.err).toContain("exited");
+    const pend = await run(["run", "claude", "danger", "--mode", "auto", "--headless"], e);
+    expect(pend.err).toContain("pending_approval");
+    expect(pend.err).toContain("awaiting approval");
+    expect((await c.runs("pending_approval"))[0].req.requestedBy).toBe("cli");
+    expect((await run(["run", "claude", "x", "--mode", "yolo"], e)).code).toBe(2);
+
+    e.core.inbox.add([{ candidate: { kind: "todo", body: "write docs", key: "docs" }, rationale: "r", confidence: 0.8, evidence: "", session: { agent: "claude", id: "s", cwd: e.proj } }]);
+    e.core.inbox.add([{ candidate: { kind: "fact", body: "noise" }, rationale: "r", confidence: 0.2, evidence: "", session: { agent: "claude", id: "s", cwd: e.proj } }]);
+    const ib = await run(["inbox"], e);
+    expect(ib.out).toBe("i1 0.80 todo:docs write docs — claude\ni2 0.20 fact noise — claude\n");
+    expect((await run(["inbox", "accept", "i1"], e)).out).toBe("m2 saved\n");
+    expect((await run(["inbox", "reject", "i2"], e)).out).toBe("i2 rejected\n");
+    expect((await run(["inbox"], e)).out).toBe("inbox empty\n");
+
+    const m = await run(["models"], e);
+    expect(m.out).toContain("search: fake/m1");
+    expect(m.out).toContain("fake (openai-compatible) available — m1");
+    expect((await run(["models", "set", "capture", "fake", "m9"], e)).out).toBe("capture: fake/m9\n");
+    expect(e.brains.choices.capture).toEqual({ provider: "fake", model: "m9" });
+    expect((await run(["models", "set", "nope", "fake", "m9"], e)).code).toBe(2);
+
+    expect((await run(["migrate", "--from", e.home + "/state.db"], e)).err).toContain("stop the daemon first");
+    const end = await stop();
+    expect(end.code).toBe(0);
+    expect(existsSync(join(e.home, "daemon.json"))).toBe(false);
+  });
+
+  test("run needs the daemon", async () => {
+    const e = env();
+    const r = await run(["run", "claude", "hi"], e);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("needs the hifz daemon");
+  });
+
+  test("init is a dry run unless --apply", async () => {
+    const e = env();
+    let dry: boolean | undefined;
+    e.adapter.install = async (o) => { dry = o.dryRun; return [{ file: "/fake/.claude.json", action: "modify", summary: `mcp ${o.mcpCommand.join(" ")}` }]; };
+    const r = await run(["init"], e);
+    expect(dry).toBe(true);
+    expect(r.out).toBe("claude:\n  modify /fake/.claude.json — mcp hifz mcp\ndry run: nothing written. Re-run with --apply to write these changes.\n");
+    expect((await run(["init", "--apply"], e)).out).toContain("applied.");
+    expect(dry).toBe(false);
+  });
+
+  test("migrate goes through the injected factory", async () => {
+    const e = env();
+    const db = join(e.home, "mem.db");
+    writeFileSync(db, "");
+    const r = await run(["migrate", "--from", db, "--dry-run"], e);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toEqual({ imported: 3, dryRun: true });
+    expect((e.migrated[0] as any).from).toBe(db);
+    expect((await run(["migrate", "--from", "/nope.db"], e)).code).toBe(1);
+  });
+
+  test("unwired factories give a clear error", async () => {
+    const e = env();
+    e.f.openCore = realFactories.openCore;
+    const r = await run(["list"], e);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("openCore is not wired");
+  });
+
+  test("hook claude-start: reindex + brief, silent outside projects", async () => {
+    const e = env();
+    const r = await run(["hook", "claude-start"], e, { stdin: JSON.stringify({ cwd: join(e.proj, "api") }) });
+    expect(r.out).toBe("HIFZ demo/api — 0 memories\n");
+    expect(e.core.reindexed).toEqual([{ project: "demo" }]);
+    expect((await run(["hook", "claude-start"], e, { stdin: JSON.stringify({ cwd: "/elsewhere" }) })).out).toBe("");
+    expect((await run(["hook", "claude-start"], e, { stdin: "garbage", cwd: "/elsewhere" })).out).toBe("");
+  });
+
+  test("hook claude-stop: capture + nudge once per edit burst", async () => {
+    const e = env();
+    const jobs: any[] = [];
+    e.f.capture = () => async (j) => { jobs.push(j); };
+    const { stop } = await daemon(e);
+    const tp = join(e.home, "t.jsonl");
+    const edit = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: {} }] } });
+    const memw = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "mcp__hifz__hifz_write", input: {} }] } });
+    writeFileSync(tp, [memw, edit].join("\n") + "\n");
+    const inp = { session_id: "abc", transcript_path: tp, cwd: e.proj };
+    const r1 = await run(["hook", "claude-stop"], e, { stdin: JSON.stringify(inp) });
+    expect(JSON.parse(r1.out)).toMatchObject({ decision: "block" });
+    expect((await run(["hook", "claude-stop"], e, { stdin: JSON.stringify(inp) })).out).toBe(""); // already nudged
+    expect((await run(["hook", "claude-stop"], e, { stdin: JSON.stringify({ ...inp, stop_hook_active: true }) })).out).toBe("");
+    writeFileSync(tp, [memw, edit, "{}", edit, memw].join("\n") + "\n"); // wrote memory after the edit
+    expect((await run(["hook", "claude-stop"], e, { stdin: JSON.stringify(inp) })).out).toBe("");
+    expect((await run(["hook", "claude-stop"], e, { stdin: JSON.stringify({ ...inp, cwd: "/elsewhere" }) })).out).toBe("");
+    await Bun.sleep(50);
+    expect(jobs.length).toBeGreaterThanOrEqual(1);
+    expect(jobs[0]).toMatchObject({ agent: "claude", sessionId: "abc", transcriptPath: tp, cwd: e.proj });
+    await stop();
+  });
+});

@@ -2,7 +2,7 @@
 
 Base: `http://127.0.0.1:<port>` (default 4848). The running daemon writes `$HIFZ_HOME/daemon.json` = `{ "port", "pid", "token", "version" }` (mode 0600).
 
-Every request needs header `x-hifz-token: <token>` and Host `127.0.0.1:<port>` or `localhost:<port>` (blocks DNS rebinding). No CORS headers are ever sent. JSON in/out; errors are `{ "error": string }` with 4xx/5xx.
+Every request needs header `x-hifz-token: <token>` and Host `127.0.0.1:<port>` or `localhost:<port>` (blocks DNS rebinding). No CORS headers are ever sent. JSON in/out; errors are `{ "error": string, "code": HifzError code }` with 4xx/5xx.
 
 ## Memory & search
 
@@ -18,6 +18,7 @@ Every request needs header `x-hifz-token: <token>` and Host `127.0.0.1:<port>` o
 | GET | /v1/chunks/:id | `around?(≤3)` | `ChunkView` |
 | GET | /v1/brief | `cwd?` or `project?, area?` | `{text}` |
 | GET | /v1/projects | | `Project[]` |
+| GET | /v1/scope | `cwd` | `Scope` |
 | POST | /v1/reindex | `{project?, full?}` | `ReindexResult` |
 | GET | /v1/graph | `project?` | `{nodes, edges}` |
 
@@ -31,7 +32,9 @@ Every request needs header `x-hifz-token: <token>` and Host `127.0.0.1:<port>` o
 | GET | /v1/runs | `status?` | `Run[]` |
 | GET | /v1/runs/:id | | `Run` |
 | GET | /v1/runs/:id/output | `since?` (byte offset) | `{text, offset, done}` |
-| POST | /v1/runs/:id/approve · /deny · /stop | | `Run` |
+| POST | /v1/runs/:id/approve · /deny · /stop | | `Run` (approval is only ever explicit: `requestedBy` is self-reported and never approves) |
+| GET | /v1/runs/:id/launch | | `LaunchSpec` (app uses it to spawn an interactive run's PTY) |
+| POST | /v1/runs/:id/attach | `{terminalId, pid}` | `Run` (interactive run → `running`) |
 
 ## Intelligence
 
