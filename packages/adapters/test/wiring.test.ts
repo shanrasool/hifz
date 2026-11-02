@@ -50,7 +50,9 @@ test("mem tool classification across agents", () => {
 });
 
 test("hook command derives from the MCP launcher", () => {
-  expect(hookCommand(["/usr/bin/bun", "/My Apps/hifz/cli.ts", "mcp"], "claude-start")).toBe("/usr/bin/bun '/My Apps/hifz/cli.ts' hook claude-start");
+  // hooks run under sh on unix and cmd.exe/PowerShell on Windows: single quotes there would be literal
+  const q = process.platform === "win32" ? '"' : "'";
+  expect(hookCommand(["/usr/bin/bun", "/My Apps/hifz/cli.ts", "mcp"], "claude-start")).toBe(`/usr/bin/bun ${q}/My Apps/hifz/cli.ts${q} hook claude-start`);
   expect(hookCommand(["hifz", "mcp"], "claude-stop")).toBe("hifz hook claude-stop");
 });
 
