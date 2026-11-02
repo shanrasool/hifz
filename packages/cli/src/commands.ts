@@ -351,7 +351,7 @@ const COMMANDS: Record<string, Cmd> = {
       }
       const agents = optStr(p, "agents")?.split(",").map((a) => a.trim()).filter(Boolean);
       return setup({ apply: p.flags.yes === true || p.flags.apply === true, dryRun: p.flags["dry-run"] === true, uninstall: p.flags.uninstall === true,
-        ...(agents?.length ? { agents } : {}) }, { out: x.io.out, isTTY: x.io.isTTY ?? false, ask: x.io.ask ?? (async () => "") }, x.f, x.home);
+        userHome: userHome(x.io.env), ...(agents?.length ? { agents } : {}) }, { out: x.io.out, isTTY: x.io.isTTY ?? false, ask: x.io.ask ?? (async () => "") }, x.f, x.home);
     },
   },
 

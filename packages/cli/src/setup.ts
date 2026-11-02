@@ -3,6 +3,8 @@
 import type { AgentAdapter, HifzCore, WiringChange } from "@hifz/core";
 import { RULES_TEXT } from "@hifz/adapters";
 import type { Factories } from "./factories.ts";
+import { existsSync } from "fs";
+import { claudeMemoryFiles, GLOBAL_RULE_FILES } from "./importers.ts";
 
 export interface SetupIo {
   out(s: string): void;
@@ -10,7 +12,7 @@ export interface SetupIo {
   ask(question: string): Promise<string>; // one line from the user ("" = Enter)
 }
 
-export interface SetupOpts { apply: boolean; dryRun: boolean; uninstall: boolean; agents?: string[] }
+export interface SetupOpts { apply: boolean; dryRun: boolean; uninstall: boolean; agents?: string[]; userHome?: string }
 
 const line = (c: WiringChange) => `  ${c.action} ${c.file} — ${c.summary}${c.backup ? ` (backup ${c.backup})` : ""}`;
 
@@ -81,6 +83,11 @@ export async function setup(o: SetupOpts, io: SetupIo, f: Factories, home: strin
   } catch {}
 
   const notes = chosen.map(({ a }) => NOTES[a.id]).filter(Boolean);
+  // existing memory worth bringing over
+  const userHome = o.userHome ?? "";
+  const claudeMem = userHome ? claudeMemoryFiles(userHome).length : 0;
+  if (claudeMem) notes.push(`import: ${claudeMem} Claude Code memory files found; bring them over with: hifz import claude`);
+  if (userHome && GLOBAL_RULE_FILES(userHome).some((f) => existsSync(f))) notes.push("import: your agent rule files can become shared preferences: hifz import rules");
   io.out(["", "done. Restart your agents to load hifz.", ...(brainNote ? [brainNote] : []), ...notes,
     "next: open an agent in a project; it gets the project brief at session start and can call hifz_search / hifz_write."].join("\n") + "\n");
   return 0;

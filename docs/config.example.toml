@@ -25,7 +25,7 @@ path = "~/Documents/work/acme-app"
 
 [projects.space-game]
 path = "~/Documents/work/space game"
-exclude = ["ProofOfWar/buildings/buildings", "testtail"]   # stale copies
+exclude = ["assets/generated", "old-copy"]   # stale copies
 
 [projects.notes]
 path = "~/notes"
