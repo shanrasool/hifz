@@ -82,10 +82,12 @@ export function etime(ms: number): string {
 }
 
 type Run = (argv: string[]) => Promise<string>;
+// a cold PowerShell + CIM query can take 10 s+ on a busy Windows box
+const RUN_TIMEOUT = IS_WIN ? 30_000 : 8000;
 const run: Run = async (argv) => {
   try {
     const p = Bun.spawn(argv, { stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true } as Parameters<typeof Bun.spawn>[1]);
-    const timer = setTimeout(() => p.kill(), 8000);
+    const timer = setTimeout(() => p.kill(), RUN_TIMEOUT);
     const out = await new Response(p.stdout as ReadableStream).text();
     clearTimeout(timer);
     return out;
