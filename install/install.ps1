@@ -22,8 +22,14 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 $exe = Join-Path $BinDir 'hifz.exe'
 try {
   Write-Host "hifz: downloading $asset ($Version)"
-  Invoke-WebRequest -UseBasicParsing "$base/$asset" -OutFile (Join-Path $tmp 'hifz.exe')
-  Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS')
+  # HIFZ_BASE_URL may be a local folder (offline installs, CI): copy instead of download
+  if (Test-Path -PathType Container $base) {
+    Copy-Item (Join-Path $base $asset) (Join-Path $tmp 'hifz.exe')
+    Copy-Item (Join-Path $base 'SHA256SUMS') (Join-Path $tmp 'SHA256SUMS')
+  } else {
+    Invoke-WebRequest -UseBasicParsing "$base/$asset" -OutFile (Join-Path $tmp 'hifz.exe')
+    Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS')
+  }
   $line = Get-Content (Join-Path $tmp 'SHA256SUMS') | Where-Object { $_ -match (' ' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
   $want = if ($line) { ($line -split '\s+')[0] } else { '' }
   $got = (Get-FileHash (Join-Path $tmp 'hifz.exe') -Algorithm SHA256).Hash.ToLower()

@@ -33,7 +33,9 @@ else base="https://github.com/$REPO/releases/download/$VERSION"; fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 dl() {
-  if command -v curl >/dev/null 2>&1; then curl -fsSL "$1" -o "$2"
+  # HIFZ_BASE_URL may be a local folder (offline installs, CI): copy instead of download
+  if [ -d "$base" ]; then cp "$1" "$2"
+  elif command -v curl >/dev/null 2>&1; then curl -fsSL "$1" -o "$2"
   elif command -v wget >/dev/null 2>&1; then wget -qO "$2" "$1"
   else echo "hifz: need curl or wget" >&2; exit 1; fi
 }

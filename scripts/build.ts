@@ -8,6 +8,7 @@ import { join } from "path";
 const ROOT = join(import.meta.dir, "..");
 const ALL = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "windows-x64"] as const;
 const host = `${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
+const hostOnly = process.argv.slice(2).includes("host");
 const want = process.argv.slice(2).map((t) => (t === "host" ? host : t));
 const targets = want.length ? want : [...ALL];
 
@@ -18,7 +19,8 @@ for (const t of targets) {
   const out = join(ROOT, "dist", `hifz-${t}${t.startsWith("windows") ? ".exe" : ""}`);
   // linux x64 uses the baseline build: runs on CPUs without AVX2 (older laptops, some VMs)
   const target = `bun-${t}${t === "linux-x64" || t === "windows-x64" ? "-baseline" : ""}`;
-  const args = ["build", "--compile", "--minify", `--target=${target}`,
+  // "host" compiles with the running bun itself: no runtime download (bun 1.2's cross-compile cache breaks on Windows runners)
+  const args = ["build", "--compile", "--minify", ...(hostOnly && t === host ? [] : [`--target=${target}`]),
     join(ROOT, "packages/cli/src/main.ts"), "--outfile", out];
   console.log(`· ${t}`);
   const r = Bun.spawnSync(["bun", ...args], { stdout: "inherit", stderr: "inherit", cwd: ROOT });
