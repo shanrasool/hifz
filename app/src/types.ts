@@ -229,7 +229,7 @@ export interface Alert {
 export const LESSON_TAG = "lesson";
 
 export interface WiringStatus { mcp: boolean; rules: boolean; hooks: boolean | null; details: string[] } // hooks null = agent has no hook system
-export interface WiringChange { file: string; action: "create" | "modify" | "none"; summary: string; backup?: string }
+export interface WiringChange { file: string; action: "create" | "modify" | "delete" | "none"; summary: string; backup?: string }
 
 export interface AgentInfo {
   id: AgentId;

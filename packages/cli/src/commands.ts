@@ -11,7 +11,8 @@ import {
 import { optNum, optStr, parseArgs, UsageError, type ArgSpec, type Parsed } from "./args.ts";
 import { factories as defaultFactories, selfArgv, type Factories } from "./factories.ts";
 import { autospawnEnabled, spawnDaemon } from "./spawn.ts";
-import { hookStart, hookStop } from "./hooks.ts";
+import { hookStart, hookStop, START_AGENTS, type StartAgent } from "./hooks.ts";
+import { printSnippet, setup } from "./setup.ts";
 import { autostartOff, autostartOn, autostartStatus, supervised } from "./autostart.ts";
 
 export interface Io {
@@ -22,6 +23,8 @@ export interface Io {
   cwd: string;
   factories?: Factories;
   until?: Promise<unknown>; // `daemon start` runs until this resolves (default: SIGINT/SIGTERM)
+  isTTY?: boolean; // interactive terminal: `init` asks instead of dry-running
+  ask?(question: string): Promise<string>;
 }
 
 interface Cmd { usage: string; spec?: ArgSpec; run(p: Parsed, x: Ctx): Promise<number | void> }
@@ -328,30 +331,32 @@ const COMMANDS: Record<string, Cmd> = {
   },
 
   init: {
-    usage: "hifz init [--apply]   (wire hifz MCP + rules + hooks into installed agents; dry run unless --apply)",
-    spec: { bool: ["apply"] },
+    usage: "hifz init [--yes] [--dry-run] [--agents a,b] [--uninstall] [--print mcp|toml|rules]   (wire hifz into your agents: MCP + rules + session brief)",
+    spec: { str: ["agents", "print"], bool: ["yes", "apply", "dry-run", "uninstall"] },
     async run(p, x) {
-      const apply = p.flags.apply === true, mcpCommand = x.f.mcpCommand();
-      const out: string[] = [];
-      for (const a of await x.f.adapters()) {
-        const d = await a.detect();
-        if (!d.installed) { out.push(`${a.id}: not installed, skipped`); continue; }
-        const changes = await a.install({ dryRun: !apply, mcpCommand });
-        out.push(`${a.id}:` + (changes.length ? "" : " nothing to do"));
-        for (const ch of changes) out.push(`  ${ch.action} ${ch.file} — ${ch.summary}${ch.backup ? ` (backup ${ch.backup})` : ""}`);
+      const what = optStr(p, "print");
+      if (what !== undefined) {
+        const s = printSnippet(what, x.f.mcpCommand());
+        if (s === null) throw new UsageError("--print takes mcp, toml or rules");
+        return void x.io.out(s);
       }
-      out.push(apply ? "applied." : "dry run: nothing written. Re-run with --apply to write these changes.");
-      say(x, out.join("\n"));
+      const agents = optStr(p, "agents")?.split(",").map((a) => a.trim()).filter(Boolean);
+      return setup({ apply: p.flags.yes === true || p.flags.apply === true, dryRun: p.flags["dry-run"] === true, uninstall: p.flags.uninstall === true,
+        ...(agents?.length ? { agents } : {}) }, { out: x.io.out, isTTY: x.io.isTTY ?? false, ask: x.io.ask ?? (async () => "") }, x.f, x.home);
     },
   },
 
   hook: {
-    usage: "hifz hook claude-start | claude-stop   (Claude Code SessionStart / Stop hooks; JSON on stdin)",
+    usage: "hifz hook <claude|codex|gemini|cursor|opencode>-start [--cwd dir] | claude-stop   (agent lifecycle hooks; JSON on stdin)",
+    spec: { str: ["cwd"] },
     async run(p, x) {
-      const sub = p._[0];
-      if (sub !== "claude-start" && sub !== "claude-stop") throw new UsageError(this.usage);
-      const stdin = await x.io.stdin().catch(() => "");
-      const out = sub === "claude-start" ? await hookStart(stdin, x.io.cwd, x.backend) : await hookStop(stdin, x.io.cwd, x.home, x.backend);
+      const sub = p._[0] ?? "", m = /^(\w+)-start$/.exec(sub);
+      const agent = m && (START_AGENTS as readonly string[]).includes(m[1]!) ? (m[1] as StartAgent) : null;
+      if (!agent && sub !== "claude-stop") throw new UsageError(this.usage);
+      const dirFlag = optStr(p, "cwd");
+      const stdin = dirFlag ? "" : await x.io.stdin().catch(() => "");
+      const cwd = dirFlag ? resolve(x.io.cwd, dirFlag) : x.io.cwd;
+      const out = agent ? await hookStart(stdin, cwd, x.backend, agent) : await hookStop(stdin, cwd, x.home, x.backend);
       if (out) x.io.out(out);
     },
   },
@@ -367,6 +372,12 @@ export function defaultIo(): Io {
     stdin: () => Bun.stdin.text(),
     env: process.env,
     cwd: process.cwd(),
+    isTTY: !!(process.stdin.isTTY && process.stdout.isTTY),
+    ask: async (q) => {
+      process.stdout.write(q);
+      for await (const l of console) return l; // one line from stdin
+      return "";
+    },
   };
 }
 
@@ -378,7 +389,7 @@ export async function main(argv: string[], io: Io = defaultIo()): Promise<number
     return 0;
   }
   if (name === "--version" || name === "-v") { io.out(`hifz ${VERSION}\n`); return 0; }
-  const cmd = COMMANDS[name];
+  const cmd = COMMANDS[name === "setup" ? "init" : name];
   if (!cmd) { io.err(`hifz: unknown command '${name}'\n${HELP}\n`); return 2; }
   const home = hifzHome(io.env), f = io.factories ?? defaultFactories;
   let backend: Promise<Backend> | null = null;

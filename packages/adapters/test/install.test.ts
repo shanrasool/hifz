@@ -1,6 +1,6 @@
 // install / uninstall / wiring for every adapter against a fake home.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, realpathSync, rmSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { AgentAdapter } from "@hifz/core";
 import { createAdapters } from "../src/index.ts";
@@ -33,7 +33,7 @@ describe("every adapter", () => {
       const w = await a.wiring();
       expect(w.mcp).toBe(true);
       expect(w.rules).toBe(id !== "cursor");
-      expect(w.hooks).toBe(id === "claude" ? true : null);
+      expect(w.hooks).toBe(id === "agy" ? null : true); // session-start brief everywhere but Antigravity
 
       const again = await a.install({ dryRun: false, mcpCommand: MCP });
       expect(again.every((c) => c.action === "none")).toBe(true);
@@ -42,9 +42,41 @@ describe("every adapter", () => {
       expect(un.some((c) => c.action === "modify")).toBe(true);
       const w2 = await a.wiring();
       expect([w2.mcp, w2.rules]).toEqual([false, false]);
+      if (id !== "agy") expect(w2.hooks).toBe(false);
       expect((await a.uninstall({ dryRun: false })).every((c) => c.action === "none")).toBe(true);
     });
   }
+});
+
+test("codex/gemini/cursor/opencode: session-start hook files, others' hooks kept", async () => {
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(join(home, ".codex/hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ matcher: "startup", hooks: [{ type: "command", command: "mine.sh" }] }] } }));
+  await ads.codex.install({ dryRun: false, mcpCommand: MCP });
+  const cx = json(".codex/hooks.json").hooks.SessionStart;
+  expect(cx[0].hooks[0].command).toBe("mine.sh");
+  expect(cx[1]).toMatchObject({ matcher: "startup|resume|clear|compact", hooks: [{ type: "command", timeout: 15 }] });
+  expect(cx[1].hooks[0].command).toMatch(/ hook codex-start$/);
+
+  await ads.gemini.install({ dryRun: false, mcpCommand: MCP });
+  const g = json(".gemini/settings.json");
+  expect(g.mcpServers.hifz).toBeDefined();
+  expect(g.hooks.SessionStart[0]).toMatchObject({ matcher: "", hooks: [{ type: "command", timeout: 15000, name: "hifz-brief" }] });
+
+  await ads.cursor.install({ dryRun: false, mcpCommand: MCP });
+  const cu = json(".cursor/hooks.json");
+  expect(cu.version).toBe(1);
+  expect(cu.hooks.sessionStart).toHaveLength(1);
+  expect(cu.hooks.sessionStart[0].command).toMatch(/ hook cursor-start$/);
+
+  await ads.opencode.install({ dryRun: false, mcpCommand: MCP });
+  const plugin = read(".config/opencode/plugin/hifz.js");
+  expect(plugin).toContain("experimental.chat.system.transform");
+  expect(plugin).toContain(JSON.stringify(MCP.slice(0, -1)));
+  await ads.opencode.uninstall({ dryRun: false });
+  expect(existsSync(join(home, ".config/opencode/plugin/hifz.js"))).toBe(false);
+
+  await ads.codex.uninstall({ dryRun: false });
+  expect(json(".codex/hooks.json").hooks.SessionStart).toEqual([{ matcher: "startup", hooks: [{ type: "command", command: "mine.sh" }] }]);
 });
 
 test("claude: mcp entry, rules replace legacy block in place, hooks replace legacy mem hooks and keep others", async () => {

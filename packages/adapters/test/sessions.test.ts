@@ -14,7 +14,7 @@ const types = (evs: SessionEvent[]) => evs.map((e) => e.type);
 
 beforeAll(() => {
   home = makeHome();
-  ads = Object.fromEntries(createAdapters({ home, exec: (bin) => (bin.endsWith("claude") ? "2.1.310 (Claude Code)\n" : ""), path: join(home, "bin"),
+  ads = Object.fromEntries(createAdapters({ home, exec: (bin) => (/claude(\.cmd)?$/.test(bin) ? "2.1.310 (Claude Code)\n" : ""), path: join(home, "bin"),
     scopeOf: (cwd) => ({ project: cwd.split("/").pop() ?? "", area: "" }) }).map((a) => [a.id, a]));
 });
 afterAll(() => rmQuiet(home));

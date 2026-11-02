@@ -1,4 +1,5 @@
-// Claude Code hooks (SessionStart / Stop), ported from legacy hookStart/hookStop. Never fail the agent: errors are swallowed.
+// Agent lifecycle hooks: session-start brief (Claude Code, Codex, Gemini CLI, Cursor, opencode plugin) and the Claude Stop
+// hook (capture + nudge). Never fail the agent: errors are swallowed.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { Backend } from "@hifz/mcp";
@@ -11,17 +12,32 @@ const MEM_WRITE_RX = /"name":"mcp__(mem|hifz)__(mem|hifz)_(write|close)"|(mem|hi
 
 const parse = (s: string): any => { try { return JSON.parse(s); } catch { return {}; } };
 
-// SessionStart: reindex the project, print the brief (stdout is injected into context). Silent outside projects.
-export async function hookStart(stdin: string, cwd: string, backend: () => Promise<Backend>): Promise<string> {
+export const START_AGENTS = ["claude", "codex", "gemini", "cursor", "opencode"] as const;
+export type StartAgent = (typeof START_AGENTS)[number];
+
+// SessionStart: reindex the project, then hand the brief to the agent in the shape its hook API wants. Silent outside projects.
+export async function hookStart(stdin: string, cwd: string, backend: () => Promise<Backend>, agent: StartAgent = "claude"): Promise<string> {
   const inp = parse(stdin);
-  const dir = inp.cwd || cwd;
+  const dir = inp.cwd || (Array.isArray(inp.workspace_roots) && inp.workspace_roots[0]) || cwd;
+  let text = "";
   try {
     const b = await backend();
     const scope = await b.scope(dir);
-    if (!scope.project) return "";
-    try { await b.reindex({ project: scope.project }); } catch {}
-    return (await b.brief({ cwd: dir })).text + "\n";
-  } catch { return ""; }
+    if (scope.project) {
+      try { await b.reindex({ project: scope.project }); } catch {}
+      text = (await b.brief({ cwd: dir })).text;
+    }
+  } catch {}
+  return formatStart(agent, text);
+}
+
+export function formatStart(agent: StartAgent, text: string): string {
+  switch (agent) {
+    case "claude": case "opencode": return text ? text + "\n" : ""; // stdout becomes context
+    // Codex + Gemini: stdout must be JSON (Gemini rejects plain text); additionalContext is added to the session
+    case "codex": case "gemini": return text ? JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } }) + "\n" : "";
+    case "cursor": return JSON.stringify(text ? { additional_context: text } : {}) + "\n";
+  }
 }
 
 // Stop: queue auto-capture of the session, then nudge once per edit burst if files changed since the last memory write.

@@ -29,11 +29,12 @@ function env() {
   return { home, proj, core, adapter, brains, f, migrated, spawned };
 }
 
-async function run(argv: string[], e: ReturnType<typeof env>, o: { stdin?: string; cwd?: string; env?: Record<string, string>; until?: Promise<unknown> } = {}) {
+async function run(argv: string[], e: ReturnType<typeof env>, o: { stdin?: string; cwd?: string; env?: Record<string, string>; until?: Promise<unknown>; tty?: string[] } = {}) {
   let out = "", err = "";
   const io: Io = {
     out: (s) => { out += s; }, err: (s) => { err += s; }, stdin: async () => o.stdin ?? "",
     env: { HIFZ_HOME: e.home, ...o.env }, cwd: o.cwd ?? e.proj, factories: e.f, until: o.until,
+    ...(o.tty ? { isTTY: true, ask: async () => o.tty!.shift() ?? "" } : {}),
   };
   const code = await main(argv, io);
   return { code, out, err };
@@ -83,7 +84,7 @@ describe("cli", () => {
     const e = env();
     const h = await run(["--help"], e);
     expect(h.code).toBe(0);
-    for (const c of ["daemon start", "mcp", "search", "ask", "get", "write", "close", "list", "brief", "reindex", "migrate", "agents", "run", "inbox", "models", "init", "hook claude-start"])
+    for (const c of ["daemon start", "mcp", "search", "ask", "get", "write", "close", "list", "brief", "reindex", "migrate", "agents", "run", "inbox", "models", "init", "hook <claude"])
       expect(h.out).toContain("hifz " + c);
     expect((await run(["write", "--help"], e)).out).toContain("hifz write --kind");
     expect((await run(["help", "run"], e)).out).toContain("hifz run <agent>");
@@ -176,15 +177,30 @@ describe("cli", () => {
     expect(r.err).toContain("needs the hifz daemon");
   });
 
-  test("init is a dry run unless --apply", async () => {
+  test("init is a dry run unless --apply/--yes; interactive on a terminal", async () => {
     const e = env();
     let dry: boolean | undefined;
     e.adapter.install = async (o) => { dry = o.dryRun; return [{ file: "/fake/.claude.json", action: "modify", summary: `mcp ${o.mcpCommand.join(" ")}` }]; };
     const r = await run(["init"], e);
     expect(dry).toBe(true);
-    expect(r.out).toBe("claude:\n  modify /fake/.claude.json — mcp hifz mcp\ndry run: nothing written. Re-run with --apply to write these changes.\n");
-    expect((await run(["init", "--apply"], e)).out).toContain("applied.");
+    expect(r.out).toBe("found: claude 1.0\nclaude:\n  modify /fake/.claude.json — mcp hifz mcp\ndry run: nothing written. Re-run with --yes (or in a terminal) to write these changes.\n");
+    const y = await run(["init", "--yes"], e);
     expect(dry).toBe(false);
+    expect(y.out).toContain("done. Restart your agents");
+    expect(y.out).toContain("LLM: hifz_ask →");
+    expect((await run(["init", "--apply"], e)).out).toContain("done.");
+
+    dry = undefined;
+    expect((await run(["init"], e, { tty: ["n"] })).out).toContain("nothing changed.");
+    expect(dry).toBeUndefined();
+    expect((await run(["init"], e, { tty: [""] })).out).toContain("done.");
+    expect(dry as boolean | undefined).toBe(false);
+    expect((await run(["init", "--agents", "codex"], e)).out).toContain("no supported agents found");
+
+    expect((await run(["init", "--print", "mcp"], e)).out).toContain('"hifz": {\n      "command": "hifz",\n      "args": [\n        "mcp"');
+    expect((await run(["init", "--print", "rules"], e)).out).toContain("hifz_brief");
+    expect((await run(["init", "--print", "nope"], e)).code).toBe(2);
+    expect((await run(["setup", "--dry-run"], e)).out).toContain("dry run");
   });
 
   test("migrate goes through the injected factory", async () => {
@@ -204,6 +220,20 @@ describe("cli", () => {
     const r = await run(["list"], e);
     expect(r.code).toBe(1);
     expect(r.err).toContain("openCore is not wired");
+  });
+
+  test("session-start hooks speak each agent's format", async () => {
+    const e = env();
+    const stdin = JSON.stringify({ cwd: join(e.proj, "api") });
+    expect((await run(["hook", "codex-start"], e, { stdin })).out).toBe(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: "HIFZ demo/api — 0 memories" } }) + "\n");
+    expect(JSON.parse((await run(["hook", "gemini-start"], e, { stdin })).out).hookSpecificOutput.additionalContext).toBe("HIFZ demo/api — 0 memories");
+    expect(JSON.parse((await run(["hook", "cursor-start"], e, { stdin: JSON.stringify({ workspace_roots: [join(e.proj, "api")] }) })).out))
+      .toEqual({ additional_context: "HIFZ demo/api — 0 memories" });
+    expect((await run(["hook", "opencode-start", "--cwd", join(e.proj, "api")], e)).out).toBe("HIFZ demo/api — 0 memories\n");
+    // outside any project: nothing (cursor still gets valid JSON)
+    expect((await run(["hook", "codex-start"], e, { stdin: JSON.stringify({ cwd: e.home }) })).out).toBe("");
+    expect((await run(["hook", "cursor-start"], e, { stdin: JSON.stringify({ cwd: e.home }) })).out).toBe("{}\n");
+    expect((await run(["hook", "nope-start"], e)).code).toBe(2);
   });
 
   test("hook claude-start: reindex + brief, silent outside projects", async () => {

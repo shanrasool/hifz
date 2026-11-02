@@ -7,8 +7,8 @@ import type { AgentAdapter, ProcInfo, RunRequest, SessionEvent, SessionSummary, 
 import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec, which } from "./base.ts";
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
-import { applyEdits, deleteEntry, jsonEdit, setEntry } from "./wiring.ts";
-import { clip, iso, isRealPrompt, jsonlFrom, mtime, parse, readJson, textOf, mapYield } from "./util.ts";
+import { applyEdits, deleteEntry, flatHooks, jsonEdit, setEntry } from "./wiring.ts";
+import { clip, hookCommand, iso, isRealPrompt, jsonlFrom, mtime, parse, readJson, textOf, mapYield } from "./util.ts";
 
 export const cursorSlug = (cwd: string) => cwd.replace(/^\/+/, "").replace(/[^a-zA-Z0-9]/g, "-");
 const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "-");
@@ -44,10 +44,12 @@ export function cursorLineEvents(e: any, t: string): SessionEvent[] {
   return [];
 }
 
+const HOOK_RX = /\bhook cursor-start\b/;
+
 export function cursorAdapter(o: AdapterOpts = {}): AgentAdapter {
   const ctx = makeCtx(o);
   const root = join(ctx.home, ".cursor");
-  const P = { mcp: join(root, "mcp.json"), projects: join(root, "projects"), cli: join(root, "cli-config.json") };
+  const P = { mcp: join(root, "mcp.json"), hooks: join(root, "hooks.json"), projects: join(root, "projects"), cli: join(root, "cli-config.json") };
   const permissionModes = [
     mode("default", "Default (commands need approval or allowlist)", []),
     mode("auto", "Force-allow commands unless denied", ["--force"], true),
@@ -97,14 +99,18 @@ export function cursorAdapter(o: AdapterOpts = {}): AgentAdapter {
       const details = [mcp ? `mcp: hifz in ${P.mcp}` : `mcp: no hifz server in ${P.mcp}`,
         "rules: Cursor stores global user rules in its settings DB; paste the hifz rules block (Settings → Rules) or add it to a project AGENTS.md"];
       if (cfg?.mcpServers?.mem) details.push("legacy mem MCP server still configured");
-      return { mcp, rules: false, hooks: null, details };
+      const hooks = HOOK_RX.test(JSON.stringify(readJson(P.hooks)?.hooks?.sessionStart ?? []));
+      details.push(hooks ? `hooks: sessionStart brief in ${P.hooks}` : `hooks: no hifz sessionStart hook in ${P.hooks}`);
+      return { mcp, rules: false, hooks, details };
     },
     async install({ dryRun, mcpCommand }) {
       const [command, ...args] = mcpCommand;
-      return applyEdits([jsonEdit(P.mcp, (j) => setEntry(j, "mcpServers", "hifz", { command, args }, "mcpServers.hifz"))], dryRun);
+      return applyEdits([jsonEdit(P.mcp, (j) => setEntry(j, "mcpServers", "hifz", { command, args }, "mcpServers.hifz")),
+        jsonEdit(P.hooks, (j) => flatHooks(j, "sessionStart", hookCommand(mcpCommand, "cursor-start"), HOOK_RX))], dryRun);
     },
     async uninstall({ dryRun }) {
-      return applyEdits([jsonEdit(P.mcp, (j) => deleteEntry(j, "mcpServers", "hifz", "mcpServers.hifz"))], dryRun);
+      return applyEdits([jsonEdit(P.mcp, (j) => deleteEntry(j, "mcpServers", "hifz", "mcpServers.hifz")),
+        jsonEdit(P.hooks, (j) => flatHooks(j, "sessionStart", null, HOOK_RX))], dryRun);
     },
     matchProcess: (p: ProcInfo) => matchAgent("cursor", p),
     async liveInfo(p, cwd) {

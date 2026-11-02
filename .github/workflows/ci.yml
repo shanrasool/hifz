@@ -36,6 +36,22 @@ jobs:
           "$BIN" brief .
           "$BIN" daemon stop
           if "$BIN" daemon status; then echo "daemon still running" && exit 1; fi
+      - name: installer (served from dist/ over local http)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          (cd dist && python -m http.server 8765 >/dev/null 2>&1 &)
+          sleep 2
+          export HIFZ_HOME="$RUNNER_TEMP/inst-home" HIFZ_BASE_URL=http://127.0.0.1:8765 HIFZ_BIN_DIR="$RUNNER_TEMP/inst-bin" HIFZ_NO_INIT=1
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -File install/install.ps1
+            "$HIFZ_BIN_DIR/hifz.exe" --version
+            "$HIFZ_BIN_DIR/hifz.exe" init --dry-run || true
+          else
+            sh install/install.sh
+            "$HIFZ_BIN_DIR/hifz" --version
+            "$HIFZ_BIN_DIR/hifz" init --dry-run || true
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: hifz-${{ matrix.os }}

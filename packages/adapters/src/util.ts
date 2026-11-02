@@ -104,7 +104,12 @@ export const execDefault: Exec = async (cmd, args) => {
 
 export const shellQuote = (a: string) => /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`;
 // hooks run through a POSIX shell everywhere (Claude Code on Windows uses Git Bash); forward slashes work there and in cmd
-const hookArg = (a: string) => shellQuote(isPathLike(a) ? a.replace(/\\/g, "/") : a);
+// on Windows the shell may be cmd, PowerShell or Git Bash: forward slashes + double quotes work in all three for paths
+const hookArg = (a: string) => {
+  if (!isPathLike(a)) return shellQuote(a);
+  const p = a.replace(/\\/g, "/");
+  return process.platform === "win32" ? (/^[\w@%+=:,./-]+$/.test(p) ? p : `"${p}"`) : shellQuote(p);
+};
 /** Turn the MCP launcher (`... mcp`) into the matching hook command (`... hook <name>`). */
 export function hookCommand(mcpCommand: string[], hook: string): string {
   const base = mcpCommand[mcpCommand.length - 1] === "mcp" ? mcpCommand.slice(0, -1) : mcpCommand.length ? mcpCommand : ["hifz"];
