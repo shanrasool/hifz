@@ -344,3 +344,21 @@ describe("daemon", () => {
     expect(evs.at(-1)).toMatchObject({ type: "done", text: "answer for postgres [m1]" });
   });
 });
+
+test("an unknown repo becomes a project the first time an agent works in it (when discovery.auto), then gets indexed", async () => {
+  const { core, client, home } = await setup();
+  const repo = join(home, "other-repo");
+  mkdirSync(repo, { recursive: true });
+  const registered: string[] = [];
+  const base = core.scopeOf;
+  core.scopeOf = (cwd) => (registered.includes(cwd) ? { project: "other-repo", area: "" } : base(cwd));
+  core.registerCwd = (cwd) => { registered.push(cwd); return { name: "other-repo", root: cwd, discovered: true, docGlobs: [], exclude: [] }; };
+
+  expect(await client.scope(repo)).toEqual({ project: "", area: "" }); // discovery.auto off → never adopted
+  core.config.discovery.auto = true;
+  expect(await client.scope(repo, { register: false })).toEqual({ project: "", area: "" }); // lookup only
+  expect(registered).toEqual([]);
+  expect((await client.scope(repo)).project).toBe("other-repo");
+  expect(registered).toEqual([repo]);
+  await waitFor(() => core.reindexed.some((o: any) => o.project === "other-repo"));
+});

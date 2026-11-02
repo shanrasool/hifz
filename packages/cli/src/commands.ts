@@ -1,7 +1,8 @@
 // `hifz` commands. Thin client: talks to the daemon, falls back to in-process core where that makes sense.
-import { existsSync, unlinkSync } from "fs";
-import { join, resolve } from "path";
-import { HifzError } from "@hifz/core";
+import { appendFileSync, existsSync, readFileSync, statSync, unlinkSync } from "fs";
+import { homedir } from "os";
+import { basename, join, resolve } from "path";
+import { GLOBAL_PROJECT, HifzError, slugName } from "@hifz/core";
 import type { AskEvent, Kind, PermissionMode, Status } from "@hifz/core";
 import { HifzClient, MODEL_TASKS, startDaemon, VERSION, type ModelTask } from "@hifz/daemon";
 import {
@@ -13,6 +14,8 @@ import { factories as defaultFactories, selfArgv, type Factories } from "./facto
 import { autospawnEnabled, spawnDaemon } from "./spawn.ts";
 import { hookStart, hookStop, START_AGENTS, type StartAgent } from "./hooks.ts";
 import { printSnippet, setup } from "./setup.ts";
+import { claudeMemoryFiles, collectClaude, collectJson, collectRules, countNotes, GLOBAL_RULE_FILES, notesProjectToml, projectRuleFiles,
+  type Candidate } from "./importers.ts";
 import { autostartOff, autostartOn, autostartStatus, supervised } from "./autostart.ts";
 
 export interface Io {
@@ -35,6 +38,24 @@ const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } c
 const autospawn = (x: Ctx) => autospawnEnabled(x.io.env) ? () => x.f.spawnDaemon(x.home, x.io.env) : undefined;
 
 const say = (x: Ctx, s: string) => x.io.out(s.endsWith("\n") ? s : s + "\n");
+
+async function stopDaemon(home: string): Promise<string> {
+  const info = HifzClient.readInfo(home);
+  if (!info) return "hifz daemon: not running";
+  // ask over the API first (works on Windows, where SIGTERM is a hard kill that leaves daemon.json behind)
+  const live = await HifzClient.connect(home);
+  let asked = false;
+  if (live) { try { await live.shutdown(); asked = true; } catch {} }
+  if (!asked) try { process.kill(info.pid, "SIGTERM"); } catch {
+    try { unlinkSync(join(home, "daemon.json")); } catch {}
+    return "hifz daemon: not running (removed stale daemon.json)";
+  }
+  for (let i = 0; i < 100 && existsSync(join(home, "daemon.json")); i++) {
+    await Bun.sleep(100);
+    if (!pidAlive(info.pid)) { try { unlinkSync(join(home, "daemon.json")); } catch {} } // killed without cleanup
+  }
+  return existsSync(join(home, "daemon.json")) ? `hifz daemon: sent SIGTERM to ${info.pid}, still shutting down` : "hifz daemon: stopped";
+}
 const need = (v: string | undefined, usage: string): string => { if (!v) throw new UsageError(usage); return v; };
 
 async function daemonClient(x: Ctx, what: string): Promise<HifzClient> {
@@ -77,25 +98,7 @@ const COMMANDS: Record<string, Cmd> = {
         say(x, `hifz daemon: running ${c.url} pid ${info.pid} v${h.version} up ${Math.round(h.uptimeMs / 1000)}s — ${h.counts.memories} memories, ${h.counts.docs} docs, ${h.counts.chunks} chunks`);
         return 0;
       }
-      if (sub === "stop") {
-        const info = HifzClient.readInfo(x.home);
-        if (!info) { say(x, "hifz daemon: not running"); return 0; }
-        // ask over the API first (works on Windows, where SIGTERM is a hard kill that leaves daemon.json behind)
-        const live = await HifzClient.connect(x.home);
-        let asked = false;
-        if (live) { try { await live.shutdown(); asked = true; } catch {} }
-        if (!asked) try { process.kill(info.pid, "SIGTERM"); } catch {
-          try { unlinkSync(join(x.home, "daemon.json")); } catch {}
-          say(x, "hifz daemon: not running (removed stale daemon.json)");
-          return 0;
-        }
-        for (let i = 0; i < 100 && existsSync(join(x.home, "daemon.json")); i++) {
-          await Bun.sleep(100);
-          if (!pidAlive(info.pid)) { try { unlinkSync(join(x.home, "daemon.json")); } catch {} } // killed without cleanup
-        }
-        say(x, existsSync(join(x.home, "daemon.json")) ? `hifz daemon: sent SIGTERM to ${info.pid}, still shutting down` : "hifz daemon: stopped");
-        return 0;
-      }
+      if (sub === "stop") { say(x, await stopDaemon(x.home)); return 0; }
       if (sub !== "start") throw new UsageError(this.usage);
       const running = await HifzClient.connect(x.home);
       if (running) { say(x, `hifz daemon: already running at ${running.url}`); return supervised(x.io.env) ? 0 : 1; }
@@ -216,6 +219,12 @@ const COMMANDS: Record<string, Cmd> = {
       const r = await (await x.backend()).reindex({ ...(p._[0] ? { project: p._[0] } : {}), ...(p.flags.full ? { full: true } : {}) });
       say(x, `seen ${r.seen} changed ${r.changed} removed ${r.removed} memories ${r.memories} embedded ${r.embedded} (${r.ms} ms)`);
     },
+  },
+
+  import: {
+    usage: "hifz import [claude | rules [file] | json <file> | markdown <dir>] [--yes] [--dry-run] [--project p] [--name n]   (bring existing memory into hifz)",
+    spec: { str: ["project", "name"], bool: ["yes", "dry-run"] },
+    async run(p, x) { return importCommand(p, x); },
   },
 
   migrate: {
@@ -409,4 +418,93 @@ export async function main(argv: string[], io: Io = defaultIo()): Promise<number
     // a fallback core opened for this command is ours to close
     if (backend) { const b = await (backend as Promise<Backend>).catch(() => null); b?.core?.shutdown(); }
   }
+}
+
+// ---------- import ----------
+const userHome = (env: Record<string, string | undefined>) => env.HOME || env.USERPROFILE || homedir();
+const short = (s: string, n = 90) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
+
+async function confirm(x: Ctx, p: Parsed, q: string): Promise<boolean> {
+  if (p.flags.yes === true) return true;
+  if (p.flags["dry-run"] === true || !x.io.isTTY || !x.io.ask) return false;
+  return /^(y|yes)?$/i.test((await x.io.ask(q)).trim());
+}
+
+async function importCommand(p: Parsed, x: Ctx): Promise<number> {
+  const [src, arg] = p._, home = userHome(x.io.env);
+  if (!src) {
+    const claude = claudeMemoryFiles(home).length, globals = GLOBAL_RULE_FILES(home).filter((f) => existsSync(f)).length;
+    const local = projectRuleFiles(x.io.cwd).length;
+    say(x, ["sources:",
+      `  claude          Claude Code auto-memory${claude ? ` (${claude} files found)` : " (none found)"}`,
+      `  rules [file]    instructions in agent rule files${globals + local ? ` (${globals} global${local ? `, ${local} in this folder` : ""})` : " (none found)"}`,
+      "  json <file>     a mem0 export, or any JSON / JSONL list of memories",
+      "  markdown <dir>  a notes folder (Obsidian vault, Notion export): searchable in place, nothing copied",
+      "",
+      "hifz import <source> previews what would change; --yes writes it."].join("\n"));
+    return 0;
+  }
+  if (src === "markdown" || src === "obsidian" || src === "notion") return importNotes(p, x, need(arg, "hifz import markdown <dir>"));
+
+  const b = await x.backend();
+  let cands: Candidate[];
+  if (src === "claude") cands = collectClaude(home);
+  else if (src === "rules") {
+    const files: { file: string; project: string }[] = [];
+    if (arg) {
+      const file = resolve(x.io.cwd, arg);
+      if (!existsSync(file)) throw new HifzError("bad_input", `${file} not found`);
+      files.push({ file, project: optStr(p, "project") ?? ((await b.scope(join(file, ".."))).project || GLOBAL_PROJECT) });
+    } else {
+      for (const file of GLOBAL_RULE_FILES(home)) if (existsSync(file)) files.push({ file, project: GLOBAL_PROJECT });
+      const here = (await b.scope(x.io.cwd)).project;
+      if (here) for (const file of projectRuleFiles(x.io.cwd)) files.push({ file, project: here });
+    }
+    cands = collectRules(files);
+  } else if (src === "json" || src === "mem0") {
+    const file = resolve(x.io.cwd, need(arg, "hifz import json <file>"));
+    if (!existsSync(file)) throw new HifzError("bad_input", `${file} not found`);
+    cands = collectJson(file, optStr(p, "project"));
+  } else throw new UsageError(COMMANDS.import!.usage);
+
+  const existing = await b.memories({ status: "active", limit: 5000 });
+  const have = new Set(existing.map((m) => `${m.key}\u0000${m.body.trim()}`));
+  const fresh = cands.filter((c) => !have.has(`${c.key}\u0000${c.body.trim()}`));
+  const projOf = new Map<string, string>();
+  // preview without side effects; unknown repos show as "+name" and become projects when written
+  for (const c of fresh) if (c.cwd && !projOf.has(c.cwd)) projOf.set(c.cwd, (await b.scope(c.cwd, { register: false })).project || `+${slugName(basename(c.cwd))}`);
+  const where = (c: Candidate) => c.project ?? (c.cwd ? projOf.get(c.cwd)! : GLOBAL_PROJECT);
+
+  for (const c of fresh.slice(0, 40)) say(x, `  + ${c.kind.padEnd(10)} ${where(c).padEnd(16)} ${short(c.body)}`);
+  if (fresh.length > 40) say(x, `  … and ${fresh.length - 40} more`);
+  say(x, `${src}: ${fresh.length} new, ${cands.length - fresh.length} already in hifz`);
+  if (!fresh.length) return 0;
+  if (!(await confirm(x, p, `Import ${fresh.length} memories? [Y/n] `))) { say(x, "dry run: nothing written. Re-run with --yes to import."); return 0; }
+
+  let n = 0;
+  for (const c of fresh) {
+    const project = c.project ?? (c.cwd && !projOf.get(c.cwd)!.startsWith("+") ? projOf.get(c.cwd) : undefined);
+    await b.write({ kind: c.kind, body: c.body, key: c.key, tags: c.tags, source: { agent: "import", via: "cli" }, ...(project ? { project } : {}) }, c.cwd);
+    n++;
+  }
+  say(x, `imported ${n} memories (tagged "imported"; hifz list --kind ${fresh[0]!.kind} to review, hifz close <id> deleted to drop one)`);
+  return 0;
+}
+
+async function importNotes(p: Parsed, x: Ctx, dirArg: string): Promise<number> {
+  const dir = resolve(x.io.cwd, dirArg);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new HifzError("bad_input", `${dir} is not a folder`);
+  const name = slugName(optStr(p, "name") ?? basename(dir));
+  if (!name) throw new HifzError("bad_input", "pick a project name with --name");
+  const cfgFile = join(x.home, "config.toml");
+  const cfg = existsSync(cfgFile) ? readFileSync(cfgFile, "utf8") : "";
+  if (new RegExp(`^\\[projects\\.${name}\\]`, "m").test(cfg)) { say(x, `project ${name} is already in ${cfgFile}`); return 0; }
+  const notes = countNotes(dir);
+  say(x, `would add project ${name} → ${dir} (${notes} notes, indexed in place; your files are not copied or changed)`);
+  if (!(await confirm(x, p, "Add it? [Y/n] "))) { say(x, "dry run: nothing written. Re-run with --yes to add it."); return 0; }
+  appendFileSync(cfgFile, notesProjectToml(name, dir));
+  if (HifzClient.readInfo(x.home)) say(x, (await stopDaemon(x.home)).replace("stopped", "restarting to load the new project"));
+  const r = await (await x.backend()).reindex({ project: name });
+  say(x, `added ${name}: ${r.seen} files indexed. Agents can now find these notes with hifz_search.`);
+  return 0;
 }

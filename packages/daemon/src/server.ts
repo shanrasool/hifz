@@ -47,7 +47,21 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const token = randomBytes(32).toString("hex");
   const started = Date.now();
   const state = new StateDb(join(home, "state.db"));
-  const scopeOf = (cwd: string): Scope => { try { return cwd ? core.scopeOf(cwd) : { project: "", area: "" }; } catch { return { project: "", area: "" }; } };
+  const lookup = (cwd: string): Scope => { try { return cwd ? core.scopeOf(cwd) : { project: "", area: "" }; } catch { return { project: "", area: "" }; } };
+  // a repo an agent works in (or writes from) becomes a project the first time we see it: registered, then indexed in the background
+  const scopeOf = (cwd: string): Scope => {
+    const s = lookup(cwd);
+    if (s.project || !cwd || !core.config.discovery.auto) return s;
+    let p: { name: string } | null = null;
+    try { p = core.registerCwd?.(cwd) ?? null; } catch {}
+    if (!p) return s;
+    const name = p.name;
+    setTimeout(() => {
+      if (stopping) return;
+      try { core.reindex({ project: name }); emit({ type: "index.progress", phase: "docs", done: 1, total: 1 }); scheduleEmbed(); } catch {}
+    }, 0);
+    return lookup(cwd);
+  };
   let server: Server<unknown>;
   const emit = (e: HifzEvent) => { try { server?.publish("events", JSON.stringify(e)); } catch {} };
 
@@ -204,7 +218,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       setTimeout(opts.onShutdown, 20); // answer first
       return { ok: true, pid: process.pid };
     }],
-    ["GET", "/v1/scope", ({ q }) => scopeOf(q.get("cwd") ?? "")],
+    ["GET", "/v1/scope", ({ q }) => (q.get("register") === "0" ? lookup : scopeOf)(q.get("cwd") ?? "")],
     ["GET", "/v1/search", ({ q }) => {
       const mode = q.get("mode");
       if (mode && mode !== "keyword" && mode !== "hybrid") throw new HifzError("bad_input", "mode: keyword|hybrid");

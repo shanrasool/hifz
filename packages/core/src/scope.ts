@@ -1,3 +1,4 @@
+import { homedir } from "os";
 import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, realpathSync, statSync } from "fs";
 import { basename, dirname, join, relative, resolve, sep } from "path";
@@ -92,6 +93,7 @@ export class Projects {
       dir = up;
     }
     if (known && known.root.length >= dir.length) return known;
+    if (dir === real(homedir()) || dirname(dir) === dir) return known ?? null; // a dotfiles repo at ~ is not a project
     const name = uniqueName(slugName(basename(dir)), new Set(this.list.map((p) => p.name)));
     this.db.run("INSERT OR IGNORE INTO projects(root, name, registered) VALUES(?,?,?)", [dir, name, now()]);
     this.refresh();

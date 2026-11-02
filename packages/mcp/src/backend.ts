@@ -11,7 +11,7 @@ export interface Backend {
   readonly kind: "daemon" | "core";
   readonly client?: HifzClient;
   readonly core?: HifzCore;
-  scope(cwd: string): Promise<Scope>;
+  scope(cwd: string, o?: { register?: boolean }): Promise<Scope>;
   search(q: string, o: SearchQuery): Promise<SearchHit[]>;
   memory(id: string): Promise<Memory & { chain: MemoryRef[] }>;
   chunk(id: string, around?: number): Promise<ChunkView>;
@@ -30,7 +30,7 @@ export const hifzHome = (env: Record<string, string | undefined> = process.env) 
 export function daemonBackend(c: HifzClient): Backend {
   return {
     kind: "daemon", client: c,
-    scope: (cwd) => c.scope(cwd),
+    scope: (cwd, o) => c.scope(cwd, o),
     search: (q, o) => c.search(q, o),
     memory: (id) => c.memory(id),
     chunk: (id, around) => c.chunk(id, around),
@@ -51,10 +51,16 @@ export function daemonBackend(c: HifzClient): Backend {
 const must = <T>(v: T | null, what: string): T => { if (v == null) throw new HifzError("not_found", `${what} not found`); return v; };
 
 export function coreBackend(core: HifzCore): Backend {
-  const scopeOf = (cwd: string): Scope => { try { return core.scopeOf(cwd); } catch { return { project: "", area: "" }; } };
+  const lookup = (cwd: string): Scope => { try { return core.scopeOf(cwd); } catch { return { project: "", area: "" }; } };
+  // same as the daemon: an unknown repo becomes a project (the daemon indexes it when it next starts)
+  const scopeOf = (cwd: string, register = true): Scope => {
+    const s = lookup(cwd);
+    if (s.project || !register || !core.config.discovery.auto) return s;
+    try { return core.registerCwd?.(cwd) ? lookup(cwd) : s; } catch { return s; }
+  };
   return {
     kind: "core", core,
-    scope: async (cwd) => scopeOf(cwd),
+    scope: async (cwd, o) => scopeOf(cwd, o?.register !== false),
     search: (q, { cwd, ...o }) => core.search(q, { ...o, ...(cwd ? { here: scopeOf(cwd) } : {}) }),
     memory: async (id) => must(core.getMemory(id), `memory ${id}`),
     chunk: async (id, around) => must(core.getChunk(id, around), `chunk ${id}`),

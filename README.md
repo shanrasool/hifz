@@ -50,6 +50,18 @@ hifz init --print mcp    # MCP JSON for any other client (Claude Desktop, Windsu
 hifz init --print rules  # the instructions block to paste into a client's global rules
 ```
 
+## Bring your existing memory
+
+```sh
+hifz import                      # what's available on this machine
+hifz import claude               # Claude Code auto-memory (~/.claude/projects/*/memory)
+hifz import rules                # instructions in CLAUDE.md / AGENTS.md / GEMINI.md / .cursorrules / .cursor/rules
+hifz import json export.json     # a mem0 export, or any JSON / JSONL list of memories
+hifz import markdown ~/notes     # an Obsidian vault or Notion export: indexed in place, nothing copied
+```
+
+Each command previews first and asks before writing (`--yes` skips the question). Imported memories are tagged `imported`. Running an import again skips everything that's already there.
+
 ## Using it
 
 Agents get these MCP tools:
