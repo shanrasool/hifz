@@ -129,6 +129,25 @@ describe("vault store", () => {
     expect(git(root, "log", "-1", "--format=%s")).toBe("hifz: write m1 decision:k");
   });
 
+  test("without git (HIFZ_VAULT_GIT=0) the vault is plain files", () => {
+    const prev = process.env.HIFZ_VAULT_GIT;
+    process.env.HIFZ_VAULT_GIT = "0";
+    try {
+      const root = join(tmp(), "vault");
+      const v = createVault(root);
+      v.save([mem()], "write");
+      v.save([mem({ body: "second", project: "other" })], "write");
+      expect(existsSync(join(root, ".git"))).toBe(false);
+      expect(existsSync(join(root, "proj", "m1.md"))).toBe(false); // moved with its project
+      expect(v.read("m1")?.body).toBe("second");
+      expect(v.all().map((m) => m.project)).toEqual(["other"]);
+      expect(v.changedSinceCommit()).toEqual([]);
+      v.commitPending("noop"); // no-op without git
+    } finally {
+      if (prev === undefined) delete process.env.HIFZ_VAULT_GIT; else process.env.HIFZ_VAULT_GIT = prev;
+    }
+  });
+
   test("commitMessage formats", () => {
     expect(commitMessage("close", [mem({ status: "done", kind: "todo", key: "" })])).toBe("hifz: close m1 todo:-");
     expect(commitMessage("import", [mem(), mem({ id: "m2" }), mem({ id: "m3" }), mem({ id: "m4" })])).toBe("hifz: import 4 memories");

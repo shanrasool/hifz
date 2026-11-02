@@ -1,0 +1,26 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.7
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/build.ts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/hifz-*
+            dist/SHA256SUMS
+            install/install.sh
+            install/install.ps1
+          generate_release_notes: true

@@ -15,7 +15,7 @@ export interface Factories {
     CaptureFn | undefined | Promise<CaptureFn | undefined>;
   // embedder for hybrid search (models.embed); null = keyword-only
   embedder(core: HifzCore): Embedder | null;
-  scanProcesses(): ProcInfo[];
+  scanProcesses(): ProcInfo[] | Promise<ProcInfo[]>;
   migrate(o: { from: string; dryRun: boolean; core: HifzCore }): unknown | Promise<unknown>;
   mcpCommand(): string[]; // how agents start `hifz mcp`
   // start a detached daemon and return a client once it answers (null = didn't come up)

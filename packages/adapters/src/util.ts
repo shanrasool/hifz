@@ -1,5 +1,6 @@
 // Small fs / text helpers shared by every adapter. Everything here is read-only.
 import { Database } from "bun:sqlite";
+import { isPathLike, runnable } from "@hifz/core";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "fs";
 
 /** map with an event-loop turn between items: summarizing a multi-MB transcript is synchronous, and the daemon must stay responsive */
@@ -93,7 +94,7 @@ export function openRo(p: string): Database | null {
 export type Exec = (cmd: string, args: string[]) => string | Promise<string>;
 // async so a slow `--version` (gemini takes ~0.75s) never blocks the daemon's event loop
 export const execDefault: Exec = async (cmd, args) => {
-  const p = Bun.spawn([cmd, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { ...process.env, NO_COLOR: "1" } });
+  const p = Bun.spawn(runnable([cmd, ...args]), { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { ...process.env, NO_COLOR: "1" }, windowsHide: true } as any);
   const t = setTimeout(() => { try { p.kill(); } catch {} }, 4000);
   try {
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
@@ -102,10 +103,12 @@ export const execDefault: Exec = async (cmd, args) => {
 };
 
 export const shellQuote = (a: string) => /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`;
+// hooks run through a POSIX shell everywhere (Claude Code on Windows uses Git Bash); forward slashes work there and in cmd
+const hookArg = (a: string) => shellQuote(isPathLike(a) ? a.replace(/\\/g, "/") : a);
 /** Turn the MCP launcher (`... mcp`) into the matching hook command (`... hook <name>`). */
 export function hookCommand(mcpCommand: string[], hook: string): string {
   const base = mcpCommand[mcpCommand.length - 1] === "mcp" ? mcpCommand.slice(0, -1) : mcpCommand.length ? mcpCommand : ["hifz"];
-  return [...base, "hook", hook].map(shellQuote).join(" ");
+  return [...base, "hook", hook].map(hookArg).join(" ");
 }
 
 /** Claude-style cwd slug: every non-alphanumeric char becomes "-". */

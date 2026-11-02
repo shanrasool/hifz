@@ -24,13 +24,14 @@ export interface DaemonOptions {
   brains: BrainRegistry;
   capture?: (job: CaptureJob) => Promise<void | CaptureResult>;
   embedder?: Embedder | null; // background-embeds new memories/chunks for hybrid search
-  scanProcesses: () => ProcInfo[];
+  scanProcesses: () => ProcInfo[] | Promise<ProcInfo[]>;
   mcpCommand?: string[]; // passed to brains in AskContext; default ["hifz", "mcp"]
   agentPollMs?: number; // default 3000
   sessionPollMs?: number; // default 60000
   wiringTtlMs?: number; // detect()/wiring() cache, default 60000
   killProcess?: (pid: number, sig: NodeJS.Signals) => void; // stopping live agents; default process.kill
   killGraceMs?: number; // SIGTERM → SIGKILL, default 5000
+  onShutdown?: () => void; // POST /v1/shutdown asks the host process to stop (portable `hifz daemon stop`; Windows has no SIGTERM)
 }
 
 export interface DaemonHandle { url: string; port: number; token: string; stop(): Promise<void> }

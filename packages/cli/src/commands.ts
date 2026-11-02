@@ -3,7 +3,7 @@ import { existsSync, unlinkSync } from "fs";
 import { join, resolve } from "path";
 import { HifzError } from "@hifz/core";
 import type { AskEvent, Kind, PermissionMode, Status } from "@hifz/core";
-import { HifzClient, MODEL_TASKS, startDaemon, type ModelTask } from "@hifz/daemon";
+import { HifzClient, MODEL_TASKS, startDaemon, VERSION, type ModelTask } from "@hifz/daemon";
 import {
   agentLines, chunkText, clip, closeText, connectBackend, hifzHome, hitsText, memoryLine, memoryText, runLine, runMcpServer, writeText,
   type Backend,
@@ -12,7 +12,7 @@ import { optNum, optStr, parseArgs, UsageError, type ArgSpec, type Parsed } from
 import { factories as defaultFactories, selfArgv, type Factories } from "./factories.ts";
 import { autospawnEnabled, spawnDaemon } from "./spawn.ts";
 import { hookStart, hookStop } from "./hooks.ts";
-import { autostartOff, autostartOn, autostartStatus, underLaunchd } from "./autostart.ts";
+import { autostartOff, autostartOn, autostartStatus, supervised } from "./autostart.ts";
 
 export interface Io {
   out(s: string): void;
@@ -26,6 +26,8 @@ export interface Io {
 
 interface Cmd { usage: string; spec?: ArgSpec; run(p: Parsed, x: Ctx): Promise<number | void> }
 interface Ctx { io: Io; home: string; f: Factories; backend(): Promise<Backend> }
+
+const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === "EPERM"; } };
 
 const autospawn = (x: Ctx) => autospawnEnabled(x.io.env) ? () => x.f.spawnDaemon(x.home, x.io.env) : undefined;
 
@@ -54,7 +56,7 @@ function renderAsk(x: Ctx, evs: AsyncIterable<AskEvent>) {
 
 const COMMANDS: Record<string, Cmd> = {
   daemon: {
-    usage: "hifz daemon start [--port N] [--detach] | stop | status | autostart [on|off] [--apply]   (autostart: macOS LaunchAgent)",
+    usage: "hifz daemon start [--port N] [--detach] | stop | status | autostart [on|off] [--apply]   (optional login autostart: launchd / systemd --user / Task Scheduler; the daemon also starts on first use)",
     spec: { str: ["port"], bool: ["detach", "apply"] },
     async run(p, x) {
       const sub = p._[0];
@@ -63,7 +65,7 @@ const COMMANDS: Record<string, Cmd> = {
         if (!what) return void say(x, autostartStatus());
         if (what === "off") return void say(x, autostartOff(apply));
         if (what !== "on") throw new UsageError(this.usage);
-        return void say(x, autostartOn({ argv: [...selfArgv(), "daemon", "start"], home: x.home, path: x.io.env.PATH ?? "/usr/bin:/bin", apply }));
+        return void say(x, autostartOn({ argv: [...selfArgv(), "daemon", "start"], home: x.home, path: x.io.env.PATH ?? x.io.env.Path ?? "/usr/bin:/bin", apply }));
       }
       if (sub === "status") {
         const c = await HifzClient.connect(x.home);
@@ -75,18 +77,25 @@ const COMMANDS: Record<string, Cmd> = {
       if (sub === "stop") {
         const info = HifzClient.readInfo(x.home);
         if (!info) { say(x, "hifz daemon: not running"); return 0; }
-        try { process.kill(info.pid, "SIGTERM"); } catch {
+        // ask over the API first (works on Windows, where SIGTERM is a hard kill that leaves daemon.json behind)
+        const live = await HifzClient.connect(x.home);
+        let asked = false;
+        if (live) { try { await live.shutdown(); asked = true; } catch {} }
+        if (!asked) try { process.kill(info.pid, "SIGTERM"); } catch {
           try { unlinkSync(join(x.home, "daemon.json")); } catch {}
           say(x, "hifz daemon: not running (removed stale daemon.json)");
           return 0;
         }
-        for (let i = 0; i < 100 && existsSync(join(x.home, "daemon.json")); i++) await Bun.sleep(100);
+        for (let i = 0; i < 100 && existsSync(join(x.home, "daemon.json")); i++) {
+          await Bun.sleep(100);
+          if (!pidAlive(info.pid)) { try { unlinkSync(join(x.home, "daemon.json")); } catch {} } // killed without cleanup
+        }
         say(x, existsSync(join(x.home, "daemon.json")) ? `hifz daemon: sent SIGTERM to ${info.pid}, still shutting down` : "hifz daemon: stopped");
         return 0;
       }
       if (sub !== "start") throw new UsageError(this.usage);
       const running = await HifzClient.connect(x.home);
-      if (running) { say(x, `hifz daemon: already running at ${running.url}`); return underLaunchd(x.io.env) ? 0 : 1; }
+      if (running) { say(x, `hifz daemon: already running at ${running.url}`); return supervised(x.io.env) ? 0 : 1; }
       const port = optNum(p, "port");
       if (p.flags.detach) {
         const r = await spawnDaemon({ home: x.home, env: x.io.env, ...(port != null ? { port } : {}) });
@@ -95,14 +104,16 @@ const COMMANDS: Record<string, Cmd> = {
         return 1;
       }
       const core = await x.f.openCore(x.home);
+      let stopRequested!: () => void;
+      const shutdown = new Promise<void>((r) => (stopRequested = r));
       try {
         const adapters = await x.f.adapters();
         const brains = await x.f.brains(core);
         const capture = await x.f.capture({ core, brains, adapters });
         const d = await startDaemon({ home: x.home, ...(port != null ? { port } : {}), core, adapters, brains, capture,
-          embedder: x.f.embedder(core), scanProcesses: () => x.f.scanProcesses(), mcpCommand: x.f.mcpCommand() });
+          embedder: x.f.embedder(core), scanProcesses: () => x.f.scanProcesses(), mcpCommand: x.f.mcpCommand(), onShutdown: () => stopRequested() });
         say(x, `hifz daemon: listening on ${d.url} (pid ${process.pid})`);
-        await (x.io.until ?? new Promise<void>((r) => { process.once("SIGINT", r); process.once("SIGTERM", r); }));
+        await Promise.race([shutdown, x.io.until ?? new Promise<void>((r) => { process.once("SIGINT", r); process.once("SIGTERM", r); process.once("SIGBREAK" as NodeJS.Signals, r); })]);
         await d.stop();
         say(x, "hifz daemon: stopped");
       } finally { core.shutdown(); }
@@ -366,7 +377,7 @@ export async function main(argv: string[], io: Io = defaultIo()): Promise<number
     io.out((c ? c.usage : HELP) + "\n");
     return 0;
   }
-  if (name === "--version" || name === "-v") { io.out("hifz 0.1.0\n"); return 0; }
+  if (name === "--version" || name === "-v") { io.out(`hifz ${VERSION}\n`); return 0; }
   const cmd = COMMANDS[name];
   if (!cmd) { io.err(`hifz: unknown command '${name}'\n${HELP}\n`); return 2; }
   const home = hifzHome(io.env), f = io.factories ?? defaultFactories;

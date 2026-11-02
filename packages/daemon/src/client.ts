@@ -72,6 +72,7 @@ export class HifzClient {
   private id(x: string) { return encodeURIComponent(x); }
 
   // memory & search
+  shutdown() { return this.req<{ ok: boolean; pid: number }>("POST", "/v1/shutdown"); }
   health() { return this.req<{ ok: boolean; version: string; uptimeMs: number; counts: { memories: number; chunks: number; docs: number } }>("GET", "/v1/health"); }
   scope(cwd: string) { return this.req<Scope>("GET", "/v1/scope" + this.qs({ cwd })); }
   search(q: string, o: SearchQuery = {}) { return this.req<SearchHit[]>("GET", "/v1/search" + this.qs({ q, ...o })); }

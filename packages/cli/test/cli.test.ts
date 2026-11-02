@@ -63,6 +63,20 @@ describe("args", () => {
 });
 
 describe("cli", () => {
+  test("daemon stop asks the daemon over the API (portable; no signals)", async () => {
+    const e = env();
+    let release!: () => void;
+    const done = run(["daemon", "start", "--port", "0"], e, { until: new Promise<void>((r) => (release = r)) });
+    cleanups.push(async () => { release(); await done; });
+    let c: HifzClient | null = null;
+    for (let i = 0; i < 100 && !c; i++) { c = await HifzClient.connect(e.home); if (!c) await Bun.sleep(20); }
+    expect(c).not.toBeNull();
+    const stop = await run(["daemon", "stop"], e);
+    expect(stop.out).toContain("hifz daemon: stopped");
+    expect((await done).out).toContain("hifz daemon: stopped"); // the start command returned on its own
+    expect(await HifzClient.connect(e.home)).toBeNull();
+  });
+
   test("help, per-command help, unknown command, usage errors", async () => {
     const e = env();
     const h = await run(["--help"], e);

@@ -26,6 +26,10 @@ docs/              vault.md, api.md, design/
 
 Dependency direction: `core` ← `brains`, `adapters` ← `daemon` ← (`mcp`, `cli`, `app` over HTTP). `core` depends on nothing internal. `mcp`/`cli` may import `core` directly only for the daemon-down fallback.
 
+## Platforms
+
+macOS, Linux and native Windows. OS differences live in `packages/core/src/platform.ts`: binary lookup (PATH + common install dirs, Windows PATHEXT, npm `.cmd` shims run through `cmd.exe`), async process listing (`ps`, or PowerShell CIM on Windows), process cwds (`lsof` on macOS, `/proc` on Linux, none on Windows) and command-line normalization for agent matching. Releases are single `bun build --compile` binaries (`scripts/build.ts`); `hifz daemon autostart` installs a launchd agent, a systemd `--user` unit or a Task Scheduler logon task, all optional because clients start the daemon on demand. Git is optional for the vault (`HIFZ_VAULT_GIT=0` or no git on PATH = plain files, no history).
+
 ## Data home
 
 `$HIFZ_HOME` (default `~/.hifz`):

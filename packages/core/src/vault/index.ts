@@ -135,10 +135,15 @@ function base36(n: number) {
 export function createVault(root: string): VaultStore {
   root = resolve(root);
   let ready = false;
+  // git is optional: without it (or with HIFZ_VAULT_GIT=0) the vault is plain md files, no history
+  let gitOk: boolean | undefined;
+  const useGit = () => (gitOk ??= process.env.HIFZ_VAULT_GIT !== "0" && !!Bun.which("git"));
+  const repo = () => useGit() && existsSync(join(root, ".git"));
 
   function ensureRepo() {
     if (ready) return;
     mkdirSync(root, { recursive: true });
+    if (!useGit()) { ready = true; return; }
     if (!existsSync(join(root, ".git"))) {
       git(root, ["init", "-q"]);
       git(root, ["symbolic-ref", "HEAD", "refs/heads/main"], true);
@@ -158,7 +163,7 @@ export function createVault(root: string): VaultStore {
       : [];
 
   // every on-disk path for an id (normally one; more if a hand edit copied a file into another folder)
-  const pathsOf = (id: string) => folders().map((f) => join(f, `${id}.md`)).filter((p) => existsSync(join(root, p)));
+  const pathsOf = (id: string) => folders().map((f) => `${f}/${id}.md`).filter((p) => existsSync(join(root, p))); // "/" on every OS: load() splits on it
 
   function load(rel: string): Memory {
     const [folder, file] = rel.split("/") as [string, string];
@@ -168,7 +173,7 @@ export function createVault(root: string): VaultStore {
   }
 
   function commitPaths(paths: string[], message: string) {
-    if (!paths.length) return;
+    if (!paths.length || !repo()) return;
     git(root, ["add", "-A", "--", ...paths]);
     const staged = git(root, ["diff", "--cached", "--name-only", "--", ...paths]).trim();
     if (!staged) return; // contents identical to HEAD
@@ -226,7 +231,7 @@ export function createVault(root: string): VaultStore {
     },
 
     changedSinceCommit() {
-      if (!existsSync(join(root, ".git"))) return [];
+      if (!repo()) return [];
       const out = git(root, ["status", "--porcelain", "-z", "--untracked-files=all"]);
       const ids = new Set<string>();
       const entries = out.split("\0").filter(Boolean);
@@ -243,6 +248,7 @@ export function createVault(root: string): VaultStore {
 
     commitPending(message) {
       ensureRepo();
+      if (!repo()) return;
       git(root, ["add", "-A"]);
       const staged = git(root, ["diff", "--cached", "--name-only"]).trim();
       if (staged) git(root, ["commit", "-q", "--no-verify", "-m", message]);

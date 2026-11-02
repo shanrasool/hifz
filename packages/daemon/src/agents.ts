@@ -7,11 +7,11 @@ const VOLATILE = new Set(["cpu", "rss", "startedAgo", "etime"]);
 
 export interface AgentDeps {
   adapters: AgentAdapter[];
-  scanProcesses: () => ProcInfo[];
+  scanProcesses: () => ProcInfo[] | Promise<ProcInfo[]>;
   scopeOf: (cwd: string) => Scope;
   runningRuns: () => Run[];
   onProcs?: (pids: Set<number>) => void;
-  resolveCwds: (pids: number[]) => Map<number, string>; // for matched procs the scanner gave no cwd
+  resolveCwds: (pids: number[]) => Map<number, string> | Promise<Map<number, string>>; // for matched procs the scanner gave no cwd
   wiringTtlMs: number;
   enrich?: (agents: AgentInfo[]) => void; // sync, before the scan is published (session monitor state)
 }
@@ -42,7 +42,7 @@ export class AgentWatcher {
 
   private async scan(force: boolean): Promise<boolean> {
     let procs: ProcInfo[] = [];
-    try { procs = this.d.scanProcesses(); } catch {}
+    try { procs = await this.d.scanProcesses(); } catch {}
     this.d.onProcs?.(new Set(procs.map((p) => p.pid)));
     const kids = new Map<number, ProcInfo[]>();
     for (const p of procs) (kids.get(p.ppid) ?? kids.set(p.ppid, []).get(p.ppid)!).push(p);
@@ -52,7 +52,8 @@ export class AgentWatcher {
 
     const matchedBy = this.d.adapters.map((a) => procs.filter((p) => { try { return a.matchProcess(p); } catch { return false; } }));
     const missing = [...new Set(matchedBy.flat().filter((p) => !p.cwd).map((p) => p.pid))];
-    const cwds = missing.length ? this.d.resolveCwds(missing) : new Map<number, string>();
+    let cwds = new Map<number, string>();
+    if (missing.length) { try { cwds = await this.d.resolveCwds(missing); } catch {} }
 
     const agents = await Promise.all(this.d.adapters.map(async (a, i): Promise<AgentInfo> => {
       const m = await this.metaOf(a, force);

@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@hifz/core": "workspace:*",
     "@opencode-ai/sdk": "1.18.33"
   }
 }

@@ -2,7 +2,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { Subprocess } from "bun";
-import { HifzError } from "@hifz/core";
+import { HifzError, runnable } from "@hifz/core";
 import type { AgentAdapter, AgentId, HifzConfig, HifzEvent, LaunchSpec, PermissionMode, Run, RunRequest, RunStatus, Scope } from "@hifz/core";
 import type { StateDb } from "./state.ts";
 import { now, rid } from "./util.ts";
@@ -168,10 +168,10 @@ export class RunManager {
     let spec: LaunchSpec, proc: Subprocess<any, "pipe", "pipe">;
     try {
       spec = this.spec(r);
-      proc = Bun.spawn([spec.cmd, ...spec.args], {
+      proc = Bun.spawn(runnable([spec.cmd, ...spec.args]), {
         cwd: spec.cwd || r.req.cwd, env: { ...process.env, ...spec.env } as Record<string, string>,
-        stdin: spec.stdinPrompt != null ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe",
-      }) as Subprocess<any, "pipe", "pipe">;
+        stdin: spec.stdinPrompt != null ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true,
+      } as any) as Subprocess<any, "pipe", "pipe">;
     } catch (e: any) {
       appendFileSync(r.outputPath, `hifz: launch failed: ${e?.message ?? e}\n`);
       return this.update(r, { status: "failed", ended: now() });

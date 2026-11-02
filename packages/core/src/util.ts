@@ -10,7 +10,7 @@ export const clip = (s: string, n: number) => {
 
 export function expandHome(p: string): string {
   if (p === "~") return homedir();
-  if (p.startsWith("~/")) return join(homedir(), p.slice(2));
+  if (p.startsWith("~/") || p.startsWith("~\\")) return join(homedir(), p.slice(2));
   return p;
 }
 

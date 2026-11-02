@@ -15,6 +15,8 @@ export { createVault, parseMemoryFile, serializeMemory, projectFolder, isValidId
 export { checkSecret, redact } from "./vault/secrets.ts";
 export { createInbox } from "./inbox/index.ts";
 export { migrateLegacy, type MigrateResult } from "./migrate/index.ts";
+export * as platform from "./platform.ts";
+export { IS_WIN, IS_MAC, homeDir, isPathLike, findBin, searchDirs, joinPath, runnable, normalizeCmdline, listProcesses, processCwds } from "./platform.ts";
 
 // Production wiring: config from $HIFZ_HOME (or `home`), vault + inbox under it.
 export function openCore(opts: { home?: string; config?: Partial<HifzConfig> } = {}): Core {

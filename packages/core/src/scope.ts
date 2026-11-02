@@ -8,7 +8,12 @@ import { now, slugName } from "./util.ts";
 const real = (p: string) => { const a = resolve(p); try { return realpathSync(a); } catch { return a; } };
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 const hasMarker = (dir: string, markers: string[]) => markers.some((m) => existsSync(join(dir, m)));
-export const within = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+// Windows paths are case-insensitive (and drive letters come back as c:\ or C:\)
+const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+export const within = (path: string, root: string) => {
+  const a = fold(path), r = fold(root);
+  return a === r || a.startsWith(r.endsWith(sep) ? r : r + sep);
+};
 
 // direct child dirs of each discovery root that contain a marker
 export function discover(config: HifzConfig): { name: string; root: string }[] {

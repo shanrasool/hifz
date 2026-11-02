@@ -48,15 +48,30 @@ test("ps / lsof parsing and descendants", () => {
   expect([...parseLsof("p100\nfcwd\nn/work/demo\np101\nfcwd\nn/work/other dir\n")]).toEqual([[100, "/work/demo"], [101, "/work/other dir"]]);
 });
 
-test("scanProcesses fills cwd only for agents (one lsof call)", () => {
+test("scanProcesses fills cwd only for agents (one lsof call)", async () => {
   const calls: string[][] = [];
-  const run = (cmd: string, args: string[]) => {
-    calls.push([cmd, ...args]);
-    return cmd === "ps" ? "10 1 0 1 00:01 claude\n11 1 0 1 00:01 vim\n12 1 0 1 00:01 opencode\n" : "p10\nn/work/demo\np12\nn/work/x\n";
+  const run = async (argv: string[]) => {
+    calls.push(argv);
+    return argv[0] === "ps" ? "10 1 0 1 00:01 claude\n11 1 0 1 00:01 vim\n12 1 0 1 00:01 opencode\n" : "p10\nn/work/demo\np12\nn/work/x\n";
   };
-  const procs = scanProcesses(undefined, run);
+  const procs = await scanProcesses(undefined, { platform: "darwin", run });
   expect(procs.map((x) => x.cwd)).toEqual(["/work/demo", undefined, "/work/x"]);
   expect(calls[1]).toEqual(["lsof", "-a", "-d", "cwd", "-Fpn", "-p", "10,12"]);
+});
+
+test("Windows command lines match agents", () => {
+  expect(matchAgent("claude", { args: "C:\\Users\\a\\.local\\bin\\claude.exe --resume" })).toBe(true);
+  expect(matchAgent("codex", { args: '"C:\\Program Files\\nodejs\\node.exe" C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js' })).toBe(true);
+  expect(matchAgent("gemini", { args: "C:\\Users\\a\\AppData\\Roaming\\npm\\gemini.cmd" })).toBe(true);
+  expect(matchAgent("claude", { args: "C:\\Windows\\System32\\cmd.exe /c claude" })).toBe(false); // the shim's shell, not the agent
+  expect(matchAgent("claude", { args: "C:\\x\\hifz.exe mcp" })).toBe(false);
+});
+
+test("real process list includes this process (every OS)", async () => {
+  const procs = await scanProcesses(() => false);
+  const me = procs.find((p) => p.pid === process.pid);
+  expect(me).toBeDefined();
+  expect(me!.ppid).toBe(process.ppid);
 });
 
 const home = makeHome();

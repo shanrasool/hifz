@@ -1,4 +1,5 @@
 // Child-process seam so CLI brains can be tested with fake processes.
+import { runnable } from "@hifz/core";
 export interface ProcHandle {
   lines: AsyncIterable<string>; // stdout, split by newline
   stderr: Promise<string>;
@@ -19,7 +20,7 @@ export async function* splitLines(stream: ReadableStream<Uint8Array>): AsyncGene
 }
 
 export const bunSpawn: SpawnFn = (cmd, opts) => {
-  const p = Bun.spawn(cmd, { cwd: opts.cwd, env: opts.env as Record<string, string>, stdin: opts.stdin !== undefined ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe" });
-  if (opts.stdin !== undefined) { p.stdin!.write(opts.stdin); p.stdin!.end(); }
+  const p = Bun.spawn(runnable(cmd), { cwd: opts.cwd, env: opts.env as Record<string, string>, stdin: opts.stdin !== undefined ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true } as any);
+  if (opts.stdin !== undefined) { const sin = p.stdin as any; sin.write(opts.stdin); sin.end(); }
   return { lines: splitLines(p.stdout), stderr: new Response(p.stderr).text(), exited: p.exited, kill: () => p.kill() };
 };

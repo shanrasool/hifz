@@ -199,6 +199,11 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const routes: [string, string, Handler][] = [
     // memory & search
     ["GET", "/v1/health", () => ({ ok: true, version: VERSION, uptimeMs: Date.now() - started, counts: memoryCounts() })],
+    ["POST", "/v1/shutdown", () => {
+      if (!opts.onShutdown) throw new HifzError("unavailable", "this daemon can't be stopped over the API");
+      setTimeout(opts.onShutdown, 20); // answer first
+      return { ok: true, pid: process.pid };
+    }],
     ["GET", "/v1/scope", ({ q }) => scopeOf(q.get("cwd") ?? "")],
     ["GET", "/v1/search", ({ q }) => {
       const mode = q.get("mode");
@@ -344,9 +349,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   let okHost = new Set<string>();
   const localOrigin = (o: string) => okHost.has(o.replace(/^https?:\/\//, "")) || /^(tauri:\/\/localhost|https?:\/\/tauri\.localhost)$/.test(o);
 
-  server = Bun.serve({
+  const serve = (port: number) => Bun.serve({
     hostname: "127.0.0.1",
-    port: opts.port ?? core.config.daemon?.port ?? 4848,
+    port,
     idleTimeout: 255,
     maxRequestBodySize: 8 << 20,
     async fetch(req, srv) {
@@ -391,6 +396,13 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       close(ws: ServerWebSocket<unknown>) { ws.unsubscribe("events"); },
     },
   });
+  const wanted = opts.port ?? core.config.daemon?.port ?? 4848;
+  try { server = serve(wanted); } catch (e) {
+    // the default port is taken (another HIFZ_HOME's daemon, some other app): any free port works, clients read daemon.json.
+    // An explicitly requested port (--port) stays an error.
+    if (opts.port !== undefined) throw e;
+    server = serve(0);
+  }
   const port = server.port!;
   okHost = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 
