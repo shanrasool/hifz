@@ -5,6 +5,8 @@ import { join } from "path";
 import { HifzClient } from "@hifz/daemon";
 import { main, parseArgs, UsageError, factories as realFactories, type Factories, type Io } from "../src/index.ts";
 import { fakeAdapter, fakeBrains, fakeCore } from "../../daemon/test/fakes.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });
@@ -13,7 +15,7 @@ function env() {
   const home = mkdtempSync(join(tmpdir(), "hifz-cli-"));
   const proj = join(home, "proj");
   mkdirSync(join(proj, "api"), { recursive: true });
-  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  cleanups.push(() => rmQuiet(home));
   const core = fakeCore(home, proj);
   const adapter = fakeAdapter();
   const brains = fakeBrains();

@@ -5,9 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateLegacy } from "../src/migrate/index.ts";
 import { createVault } from "../src/vault/index.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 const root = mkdtempSync(join(tmpdir(), "hifz-migrate-"));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => rmQuiet(root));
 const git = (cwd: string, ...a: string[]) => Bun.spawnSync(["git", ...a], { cwd }).stdout.toString().trim();
 
 function fixture(path: string) {

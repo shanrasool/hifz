@@ -4,6 +4,8 @@ import { rmSync } from "fs";
 import type { AgentId, ProcInfo } from "@hifz/core";
 import { agentsInfo, createAdapters, descendants, matchAgent, parseLsof, parsePs, scanProcesses } from "../src/index.ts";
 import { CWD, makeHome, noExec } from "./helpers.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 const p = (args: string, pid = 1, ppid = 0): ProcInfo => ({ pid, ppid, cpu: 0, rss: 0, etime: "00:01", args });
 const who = (args: string) => (["claude", "codex", "opencode", "gemini", "agy", "cursor"] as AgentId[]).filter((id) => matchAgent(id, p(args)));
@@ -75,7 +77,7 @@ test("real process list includes this process (every OS)", async () => {
 });
 
 const home = makeHome();
-afterAll(() => rmSync(home, { recursive: true, force: true }));
+afterAll(() => rmQuiet(home));
 test("agentsInfo assembles AgentInfo with live sessions and children", async () => {
   const ads = createAdapters({ home, exec: noExec, path: "/nonexistent" });
   const procs: ProcInfo[] = [

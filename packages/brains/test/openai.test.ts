@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { OpenAIBrain, chunkAccumulator, isLocalURL, llamaServerCommand, v1Base } from "../src/openai.ts";
+import { LLAMA_SERVER, OpenAIBrain, chunkAccumulator, isLocalURL, llamaServerCommand, v1Base } from "../src/openai.ts";
 import { collect, fakeCore, mem, sse } from "./fakes.ts";
 
 type Req = { url: string; body: any };
@@ -21,7 +21,7 @@ test("base URL and locality helpers", () => {
   expect(isLocalURL("http://127.0.0.1:8080/v1")).toBe(true);
   expect(isLocalURL("http://192.168.1.20:8080")).toBe(true);
   expect(isLocalURL("https://api.together.xyz/v1")).toBe(false);
-  expect(llamaServerCommand("/models/MiniCPM5-2B-Q8_0.gguf", 8091)).toEqual(["/opt/homebrew/bin/llama-server", "-m", "/models/MiniCPM5-2B-Q8_0.gguf", "--host", "127.0.0.1", "--port", "8091", "--jinja", "-c", "16384", "-ngl", "99", "-np", "1", "--alias", "MiniCPM5-2B-Q8_0"]);
+  expect(llamaServerCommand("/models/MiniCPM5-2B-Q8_0.gguf", 8091)).toEqual([LLAMA_SERVER, "-m", "/models/MiniCPM5-2B-Q8_0.gguf", "--host", "127.0.0.1", "--port", "8091", "--jinja", "-c", "16384", "-ngl", "99", "-np", "1", "--alias", "MiniCPM5-2B-Q8_0"]);
 });
 
 test("accumulator joins tool-call fragments by index", () => {

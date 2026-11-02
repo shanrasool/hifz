@@ -5,6 +5,8 @@ import { join } from "path";
 import type { AgentAdapter, ProcInfo, SessionEvent } from "@hifz/core";
 import { createAdapters } from "../src/index.ts";
 import { CWD, makeHome } from "./helpers.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 let home: string, ads: Record<string, AgentAdapter>;
 const proc = (args: string, pid = 4242): ProcInfo => ({ pid, ppid: 1, cpu: 0, rss: 1000, etime: "01:00", args, cwd: CWD });
@@ -15,14 +17,15 @@ beforeAll(() => {
   ads = Object.fromEntries(createAdapters({ home, exec: (bin) => (bin.endsWith("claude") ? "2.1.310 (Claude Code)\n" : ""), path: join(home, "bin"),
     scopeOf: (cwd) => ({ project: cwd.split("/").pop() ?? "", area: "" }) }).map((a) => [a.id, a]));
 });
-afterAll(() => rmSync(home, { recursive: true, force: true }));
+afterAll(() => rmQuiet(home));
 
 test("detect finds binaries on the given PATH and parses --version", async () => {
   mkdirSync(join(home, "bin"));
-  writeFileSync(join(home, "bin/claude"), "#!/bin/sh\n");
-  chmodSync(join(home, "bin/claude"), 0o755);
+  const bin = join(home, process.platform === "win32" ? "bin/claude.cmd" : "bin/claude"); // npm's Windows shim
+  writeFileSync(bin, "#!/bin/sh\n");
+  chmodSync(bin, 0o755);
   const d = await ads.claude.detect();
-  expect(d).toMatchObject({ installed: true, bin: join(home, "bin/claude"), version: "2.1.310" });
+  expect(d).toMatchObject({ installed: true, bin, version: "2.1.310" });
   expect(d.configPaths).toContain(join(home, ".claude.json"));
   expect((await ads.codex.detect()).installed).toBe(false);
 });

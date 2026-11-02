@@ -3,9 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { etime, extraBinDirs, findBin, listProcesses, normalizeCmdline, parseWinProcs, processCwds, runnable } from "../src/platform.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 const dir = mkdtempSync(join(tmpdir(), "hifz-plat-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => rmQuiet(dir));
 mkdirSync(join(dir, "a")); mkdirSync(join(dir, "b"));
 writeFileSync(join(dir, "b", "claude"), ""); writeFileSync(join(dir, "b", "codex.cmd"), ""); writeFileSync(join(dir, "a", "codex"), ""); // npm's sh shim writeFileSync(join(dir, "a", "gemini.EXE"), "");
 

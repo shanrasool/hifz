@@ -6,9 +6,11 @@ import { dirname, join } from "path";
 import { defaultConfig } from "../src/config.ts";
 import { createCore, type Core } from "../src/core.ts";
 import type { Embedder, HifzConfig, InboxItem, InboxStore, Memory, VaultOp, VaultStore } from "../src/types.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 export const tmp = (p = "hifz-test-") => realpathSync(mkdtempSync(join(tmpdir(), p)));
-export const rm = (d: string) => rmSync(d, { recursive: true, force: true });
+export const rm = (d: string) => rmQuiet(d);
 
 export function files(root: string, tree: Record<string, string>) {
   for (const [rel, body] of Object.entries(tree)) {

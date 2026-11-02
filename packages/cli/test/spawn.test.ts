@@ -5,6 +5,8 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { HifzClient } from "@hifz/daemon";
 import { autospawnEnabled, spawnDaemon } from "../src/spawn.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 const homes: string[] = [];
 afterEach(async () => {
@@ -12,7 +14,7 @@ afterEach(async () => {
     const info = HifzClient.readInfo(home);
     if (info?.pid) { try { process.kill(info.pid, "SIGTERM"); } catch {} }
     for (let i = 0; i < 50 && existsSync(join(home, "daemon.json")); i++) await Bun.sleep(100);
-    rmSync(home, { recursive: true, force: true });
+    rmQuiet(home);
   }
 });
 

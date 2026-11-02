@@ -5,13 +5,15 @@ import { join } from "path";
 import type { AgentAdapter } from "@hifz/core";
 import { createAdapters } from "../src/index.ts";
 import { MCP, makeHome, noExec, snapshot } from "./helpers.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 let home: string, ads: Record<string, AgentAdapter>;
 beforeEach(() => {
   home = makeHome();
   ads = Object.fromEntries(createAdapters({ home, exec: noExec, path: "/nonexistent" }).map((a) => [a.id, a]));
 });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+afterEach(() => rmQuiet(home));
 const read = (p: string) => readFileSync(join(home, p), "utf8");
 const json = (p: string) => JSON.parse(read(p));
 
@@ -115,7 +117,7 @@ test("install into an empty home creates files without backups", async () => {
   expect(ch.map((c) => c.action)).toEqual(["create", "create"]);
   expect(ch.every((c) => !c.backup)).toBe(true);
   expect(JSON.parse(readFileSync(join(empty, ".gemini/settings.json"), "utf8")).mcpServers.hifz.command).toBe(MCP[0]);
-  rmSync(empty, { recursive: true, force: true });
+  rmQuiet(empty);
 });
 
 test("unparseable JSON is left untouched", async () => {

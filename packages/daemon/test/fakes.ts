@@ -1,3 +1,4 @@
+import { isAbsolute, relative, sep } from "path";
 // In-memory fakes of core / adapters / brains, shared by daemon, mcp and cli tests.
 import { HifzError } from "@hifz/core";
 import type {
@@ -44,8 +45,9 @@ export function fakeCore(home: string, projectRoot = "/tmp/hifz-demo", delegatio
   const inbox = new FakeInbox();
   const reindexed: unknown[] = [];
   const scopeOf = (cwd: string): Scope => {
-    if (cwd !== projectRoot && !cwd.startsWith(projectRoot + "/")) return { project: "", area: "" };
-    return { project: "demo", area: cwd.slice(projectRoot.length + 1).split("/")[0] ?? "" };
+    const rel = relative(projectRoot, cwd);
+    if (rel.startsWith("..") || isAbsolute(rel)) return { project: "", area: "" };
+    return { project: "demo", area: rel.split(sep)[0] ?? "" };
   };
   const core: HifzCore & { mems: Map<string, Memory>; reindexed: unknown[] } = {
     mems, reindexed,
@@ -139,7 +141,7 @@ export function fakeAdapter(over: Partial<AgentAdapter> & { launched?: { req: Ru
     transcript: async () => ({ events: [], nextByte: 0 }),
     launch(req: RunRequest, env: Record<string, string>): LaunchSpec {
       launched.push({ req, env });
-      return { cmd: "/bin/echo", args: ["ran:", req.prompt, "parent=" + env.HIFZ_RUN_PARENT], env: {}, cwd: req.cwd };
+      return { cmd: process.execPath, args: ["-e", "console.log(process.argv.slice(1).join(' '))", "ran:", req.prompt, "parent=" + env.HIFZ_RUN_PARENT], env: {}, cwd: req.cwd };
     },
     ...over,
     launched,

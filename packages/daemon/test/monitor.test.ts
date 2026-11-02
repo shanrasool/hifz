@@ -6,6 +6,8 @@ import type { AgentInfo, HifzEvent, ProcInfo, SessionEvent } from "@hifz/core";
 import { HifzClient, startDaemon, type DaemonHandle } from "../src/index.ts";
 import { SessionMonitor, activityOf, detect, lessonQuery, stateOf } from "../src/monitor.ts";
 import { fakeAdapter, fakeBrains, fakeCore } from "./fakes.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 const T = (s: number) => new Date(Date.now() - s * 1000).toISOString();
 const tool = (name: string, input: string, s = 5): SessionEvent => ({ t: T(s), type: "tool", name, input, isMem: false });
@@ -100,7 +102,7 @@ describe("SessionMonitor", () => {
     expect(mon.alerts).toHaveLength(0);
     expect(events.at(-1)).toEqual({ type: "alert.cleared", id: "claude:s1:error-loop" });
     expect(a3[0].live[0].state).toBe("working");
-    rmSync(home, { recursive: true, force: true });
+    rmQuiet(home);
   });
 
   test("dismissed alerts stay dismissed until the detail changes", async () => {
@@ -116,7 +118,7 @@ describe("SessionMonitor", () => {
     (mon as any).tracks.get("claude:s1").readAt = 0;
     await mon.observe(agents());
     expect(mon.alerts.map((a) => a.detail)).toEqual(["no, wrong file again"]);
-    rmSync(home, { recursive: true, force: true });
+    rmQuiet(home);
   });
 });
 
@@ -132,7 +134,7 @@ describe("daemon routes", () => {
     const adapter = fakeAdapter({ transcript: async (_s, o) => ({ events: (o?.fromByte ?? 0) === 0 ? evs : [], nextByte: evs.length }) });
     const d: DaemonHandle = await startDaemon({ home, port: 0, core, adapters: [adapter], brains: fakeBrains(), scanProcesses: () => procs,
       agentPollMs: 60_000, sessionPollMs: 60_000, killProcess: (pid, sig) => { kills.push([pid, sig]); }, killGraceMs: 10 });
-    cleanups.push(async () => { await d.stop(); rmSync(home, { recursive: true, force: true }); });
+    cleanups.push(async () => { await d.stop(); rmQuiet(home); });
     return { home, core, d, client: new HifzClient(d.url, d.token) };
   }
   const http = (d: DaemonHandle, method: string, path: string) => fetch(d.url + path, { method, headers: { "x-hifz-token": d.token } }).then(async (r) => ({ status: r.status, body: await r.json() as any }));

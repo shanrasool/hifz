@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "path";
 import { autostartOn, LABEL, plist, supervised, systemdUnit, windowsTaskCommand } from "../src/autostart.ts";
 
 describe("autostart", () => {
@@ -9,7 +10,7 @@ describe("autostart", () => {
     expect(x).toContain("<key>HIFZ_HOME</key><string>/h/.hifz</string>");
     expect(x).toContain("<key>HIFZ_SUPERVISED</key><string>1</string>");
     expect(x).toContain("<key>SuccessfulExit</key><false/>");
-    expect(x).toContain("/h/.hifz/daemon.log");
+    expect(x).toContain(join("/h/.hifz", "daemon.log"));
   });
   test("systemd unit quotes paths with spaces", () => {
     const u = systemdUnit({ argv: ["/home/a/my bin/hifz", "daemon", "start"], home: "/home/a/.hifz", path: "/usr/bin:/bin" });
