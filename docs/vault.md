@@ -6,7 +6,7 @@
 vault/
   _global/                     project "*" (cross-project prefs, feedback)
     m4.md
-  ghost-ai-pc/
+  acme-desktop/
     m195.md
     m7k2qd9x.md
   .gitattributes
@@ -23,19 +23,19 @@ vault/
 ```markdown
 ---
 id: m195
-project: ghost-ai-pc
-area: perps
+project: acme-desktop
+area: jobs
 kind: decision
-key: phoenix-perps-wave-u
+key: postgres-jobs-wave-u
 status: active
-tags: [perps, phoenix]
+tags: [jobs, postgres]
 supersedes: m171
-links: [m199, "file:ghost-ai/privacy-wallet/docs/adr/0015-phoenix-perps.md", "commit:99c19a2"]
+links: [m199, "file:acme-app/acme-api/docs/adr/0015-postgres-jobs.md", "commit:99c19a2"]
 source: {agent: claude, via: mcp, session: 32ae4502-61e3-435c-b3af-fc5c00d48514}
 created: 2026-10-24T04:16:00Z
 updated: 2026-10-24T04:16:00Z
 ---
-Desktop perps move Imperial -> Phoenix (Wave U, spec first). Adopt privacy-wallet's Phoenix tooling too.
+Desktop jobs move Redis -> Postgres (Wave U, spec first). Adopt acme-api's Postgres tooling too.
 ```
 
 Frontmatter is a strict YAML subset written by hifz (scalars, flow lists `[a, b]`, one-level flow maps `{k: v}`); the parser must accept hand edits in that subset, quoted strings, and block lists (`- a`).

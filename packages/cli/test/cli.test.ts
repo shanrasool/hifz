@@ -101,10 +101,10 @@ describe("cli", () => {
 
   test("ask falls back to an in-process brain", async () => {
     const e = env();
-    e.core.write({ kind: "fact", body: "phoenix perps", project: "demo" });
-    const r = await run(["ask", "phoenix"], e);
-    expect(r.out).toBe("answer for phoenix [m1]\ncited: m1\n");
-    expect(r.err).toContain("searching 'phoenix'");
+    e.core.write({ kind: "fact", body: "postgres jobs", project: "demo" });
+    const r = await run(["ask", "postgres"], e);
+    expect(r.out).toBe("answer for postgres [m1]\ncited: m1\n");
+    expect(r.err).toContain("searching 'postgres'");
   });
 
   test("daemon start/status/stop-path + daemon-backed commands", async () => {
@@ -116,10 +116,10 @@ describe("cli", () => {
     expect(st.out).toContain("running http://127.0.0.1:");
     expect((await run(["daemon", "start", "--port", "0"], e)).code).toBe(1); // already running
 
-    expect((await run(["write", "--kind", "decision", "--key", "perps", "use phoenix"], e)).out).toBe("m1 saved\n");
+    expect((await run(["write", "--kind", "decision", "--key", "jobs", "use postgres"], e)).out).toBe("m1 saved\n");
     expect(e.core.mems.get("m1")?.source.via).toBe("cli");
-    expect((await run(["search", "phoenix"], e)).out).toContain("m1 demo decision:perps");
-    expect((await run(["ask", "phoenix"], e)).out).toBe("answer for phoenix [m1]\ncited: m1\n");
+    expect((await run(["search", "postgres"], e)).out).toContain("m1 demo decision:jobs");
+    expect((await run(["ask", "postgres"], e)).out).toBe("answer for postgres [m1]\ncited: m1\n");
     expect((await run(["agents"], e)).out).toContain("claude installed 1.0 mcp=y");
 
     const r = await run(["run", "claude", "say", "hi", "--headless"], e, { env: { HIFZ_AGENT: "codex" } });

@@ -30,3 +30,4 @@ export { extractCandidates, parseCandidates, buildCapturePrompt, redact, hasSecr
 export { runBakeoff, deriveQueries } from "./bakeoff.ts";
 export { ASK_SYSTEM, parseCitations } from "./prompt.ts";
 export { runTool, TOOL_DEFS, retrieveContext } from "./tools.ts";
+export { resolveChoice, NO_BRAIN } from "./auto.ts";

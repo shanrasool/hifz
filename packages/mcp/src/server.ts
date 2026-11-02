@@ -7,10 +7,10 @@ import { agentLines, chunkText, closeText, hitsText, memoryText, runLine, writeT
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-// legacy schemas, verbatim (existing agent rule files call these)
+// legacy mem_* schemas (rule files written for the old `mem` tool call these)
 const LEGACY = [
   { name: "mem_search", description: "Search project memory + indexed md docs (FTS). Use BEFORE reading md files. Returns ids: m=memory, c=doc chunk.",
-    inputSchema: { type: "object", properties: { q: { type: "string" }, project: { type: "string", description: "ghost-ai|ghost-ai-pc|proof-of-war|ghostwallet-website; omit = current first, then all" },
+    inputSchema: { type: "object", properties: { q: { type: "string" }, project: { type: "string", description: "project name; omit = current first, then all" },
       kind: { type: "string", description: "memories only, of this kind" }, limit: { type: "number" } }, required: ["q"] } },
   { name: "mem_get", description: "Full text of id (m12 / c345). around=N adds neighbour chunks.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, around: { type: "number" } }, required: ["id"] } },
@@ -47,8 +47,11 @@ export const TOOLS = [
   { name: "agent_status", description: "Status + output tail of a run started with agent_run.",
     inputSchema: { type: "object", properties: { id: S, tail: { type: "number", description: "chars of output (default 2000)" } }, required: ["id"] } },
   { name: "agent_list", description: "Installed agents, their live sessions, and active/recent runs.", inputSchema: { type: "object", properties: {} } },
-  ...LEGACY,
 ];
+
+// the legacy mem_* names are always callable, but only listed with HIFZ_MEM_ALIASES=1: every listed tool costs agents context
+export const LEGACY_TOOLS = LEGACY;
+export const listTools = (env: Record<string, string | undefined>) => (/^(1|true|yes|on)$/i.test(env.HIFZ_MEM_ALIASES ?? "") ? [...TOOLS, ...LEGACY] : TOOLS);
 
 export interface McpOptions {
   home?: string;
@@ -181,7 +184,7 @@ export function createTools(o: McpOptions = {}) {
     }
   }
 
-  return { tools: TOOLS, call, backend: get };
+  return { tools: listTools(env), call, backend: get };
 }
 
 export async function runMcpServer(o: McpOptions & { input?: AsyncIterable<Uint8Array>; write?: (s: string) => void } = {}) {
@@ -198,7 +201,7 @@ export async function runMcpServer(o: McpOptions & { input?: AsyncIterable<Uint8
       if (method === "initialize") {
         const want = params?.protocolVersion;
         send({ jsonrpc: "2.0", id, result: { protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[0], capabilities: { tools: {} }, serverInfo: { name: "hifz", version: VERSION } } });
-      } else if (method === "tools/list") send({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
+      } else if (method === "tools/list") send({ jsonrpc: "2.0", id, result: { tools: tools.tools } });
       else if (method === "tools/call") {
         const r = await tools.call(String(params?.name ?? ""), params?.arguments ?? {});
         send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: r.text }], ...(r.isError ? { isError: true } : {}) } });

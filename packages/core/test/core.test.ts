@@ -10,7 +10,7 @@ beforeEach(() => {
   home = tmp("hifz-core-"); dirs.push(home);
   ({ core, vault } = makeCore(home));
 });
-const here = { project: "ghost", area: "perps" };
+const here = { project: "acme", area: "jobs" };
 const err = (f: () => unknown) => { try { f(); } catch (e) { return e as HifzError; } throw new Error("did not throw"); };
 
 describe("write", () => {
@@ -36,8 +36,8 @@ describe("write", () => {
   });
 
   test("defaults: project/area from scope, prefs+feedback global, no scope → *", () => {
-    const a = core.write({ kind: "decision", body: " use phoenix ", tags: "perps, phoenix ,", source: { agent: "claude", via: "mcp" } }, here).memory;
-    expect(a).toMatchObject({ project: "ghost", area: "perps", key: "", status: "active", tags: ["perps", "phoenix"], body: "use phoenix", supersedes: null,
+    const a = core.write({ kind: "decision", body: " use postgres ", tags: "jobs, postgres ,", source: { agent: "claude", via: "mcp" } }, here).memory;
+    expect(a).toMatchObject({ project: "acme", area: "jobs", key: "", status: "active", tags: ["jobs", "postgres"], body: "use postgres", supersedes: null,
       source: { agent: "claude", via: "mcp" } });
     expect(a.id).toMatch(/^m[0-9a-z]{1,12}$/);
     expect(a.created).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
@@ -45,15 +45,15 @@ describe("write", () => {
     expect(core.write({ kind: "feedback", body: "no emojis" }, here).memory.project).toBe("*");
     expect(core.write({ kind: "fact", body: "x" }).memory.project).toBe("*");
     expect(core.write({ kind: "fact", body: "x", project: "other" }, here).memory.area).toBe(""); // area only inherited in own project
-    expect(core.write({ kind: "fact", body: "x", project: "ghost", area: "" }, here).memory.area).toBe("");
+    expect(core.write({ kind: "fact", body: "x", project: "acme", area: "" }, here).memory.area).toBe("");
     expect(vault.saves[0]).toEqual({ ids: [a.id], op: "write" });
   });
 
   test("status default keys + key slugify", () => {
-    expect(core.write({ kind: "status", body: "s1" }, here).memory.key).toBe("status-perps");
-    expect(core.write({ kind: "status", body: "s2" }, { project: "ghost", area: "" }).memory.key).toBe("status");
+    expect(core.write({ kind: "status", body: "s1" }, here).memory.key).toBe("status-jobs");
+    expect(core.write({ kind: "status", body: "s2" }, { project: "acme", area: "" }).memory.key).toBe("status");
     expect(core.write({ kind: "fact", body: "k", key: "  Auth Flow v2 " }, here).memory.key).toBe("auth-flow-v2");
-    expect(core.write({ kind: "fact", body: "k", key: "Wave U/phoenix!" }, here).memory.key).toBe("wave-u-phoenix");
+    expect(core.write({ kind: "fact", body: "k", key: "Wave U/postgres!" }, here).memory.key).toBe("wave-u-postgres");
   });
 
   test("supersede by key within project: all active same-key rows superseded, new points at newest", () => {
@@ -62,16 +62,16 @@ describe("write", () => {
     expect(b.superseded).toBe(a.id);
     expect(vault.saves.at(-1)).toEqual({ ids: [a.id, b.id], op: "supersede" });
     expect(vault.read(a.id)!.status).toBe("superseded");
-    const other = core.write({ kind: "status", body: "other project" }, { project: "beta", area: "perps" });
+    const other = core.write({ kind: "status", body: "other project" }, { project: "beta", area: "jobs" });
     expect(other.superseded).toBeNull(); // key is per project
     // legacy: if several active rows share a key (hand edits), all are superseded
-    vault.handEdit(mem({ id: "m900", project: "ghost", area: "perps", kind: "status", key: "status-perps", body: "hand", created: "2030-01-01T00:00:00Z" }));
+    vault.handEdit(mem({ id: "m900", project: "acme", area: "jobs", kind: "status", key: "status-jobs", body: "hand", created: "2030-01-01T00:00:00Z" }));
     core.reindex({ project: "*" });
     expect(vault.commits).toEqual(["hifz: edit m900"]);
     const c = core.write({ kind: "status", body: "v3" }, here);
     expect(c.superseded).toBe("m900");
     expect(vault.read(b.id)!.status).toBe("superseded");
-    expect(core.listMemories({ project: "ghost" }).map((m) => m.body)).toEqual(["v3"]);
+    expect(core.listMemories({ project: "acme" }).map((m) => m.body)).toEqual(["v3"]);
   });
 
   test("getMemory returns the chain root → newest from any member", () => {
@@ -122,29 +122,29 @@ describe("close / edit / list / brief / graph", () => {
 
   test("brief: prefs, area-scoped status/decisions/todos", () => {
     core.write({ kind: "preference", body: "terse replies" });
-    core.write({ kind: "status", body: "perps wave U in progress" }, here);
-    core.write({ kind: "status", body: "wallet stable" }, { project: "ghost", area: "wallet" });
-    core.write({ kind: "status", body: "project wide status" }, { project: "ghost", area: "" });
-    core.write({ kind: "decision", body: "phoenix over imperial" }, here);
+    core.write({ kind: "status", body: "jobs wave U in progress" }, here);
+    core.write({ kind: "status", body: "wallet stable" }, { project: "acme", area: "wallet" });
+    core.write({ kind: "status", body: "project wide status" }, { project: "acme", area: "" });
+    core.write({ kind: "decision", body: "postgres over redis" }, here);
     const t = core.write({ kind: "todo", body: "write the spec" }, here).id;
     const b = core.brief(here);
-    expect(b.split("\n")[0]).toBe("HIFZ ghost/perps — search before reading md: hifz_search; log via hifz_write.");
+    expect(b.split("\n")[0]).toBe("HIFZ acme/jobs — search before reading md: hifz_search; log via hifz_write.");
     expect(b).toContain("prefs: terse replies");
-    expect(b).toContain("status:\n- [perps] ");
-    expect(b).toContain("perps wave U in progress");
+    expect(b).toContain("status:\n- [jobs] ");
+    expect(b).toContain("jobs wave U in progress");
     expect(b).toContain("project wide status");
     expect(b).not.toContain("wallet stable");
     expect(b).toContain(`todo:\n- ${t} write the spec`);
-    expect(b.indexOf("[perps]")).toBeLessThan(b.indexOf("project wide status")); // own area first
-    expect(core.brief({ project: "ghost", area: "" })).toContain("wallet stable");
+    expect(b.indexOf("[jobs]")).toBeLessThan(b.indexOf("project wide status")); // own area first
+    expect(core.brief({ project: "acme", area: "" })).toContain("wallet stable");
     expect(core.brief({ project: "", area: "" })).toBe("HIFZ (no project) — search before reading md: hifz_search; log via hifz_write.\nprefs: terse replies");
   });
 
   test("brief: lessons from this project and global, not other projects", () => {
-    const own = core.write({ kind: "feedback", body: "run bun test before claiming done", tags: ["lesson"], project: "ghost" }, here).id;
+    const own = core.write({ kind: "feedback", body: "run bun test before claiming done", tags: ["lesson"], project: "acme" }, here).id;
     core.write({ kind: "feedback", body: "never force push main", tags: "lesson", project: "*" });
     core.write({ kind: "feedback", body: "other project lesson", tags: ["lesson"], project: "other" });
-    core.write({ kind: "feedback", body: "untagged feedback stays out", project: "ghost" }, here);
+    core.write({ kind: "feedback", body: "untagged feedback stays out", project: "acme" }, here);
     const b = core.brief(here);
     expect(b).toContain(`lessons (mistakes not to repeat):\n- ${own} run bun test`);
     expect(b).toContain("never force push main");
@@ -154,16 +154,16 @@ describe("close / edit / list / brief / graph", () => {
   });
 
   test("graph: links, supersedes, same-key", () => {
-    const a = core.write({ kind: "decision", key: "perps", body: "v1" }, here).id;
-    const b = core.write({ kind: "decision", key: "perps", body: "v2", links: [a, "file:docs/adr.md", "commit:99c19a2abcdef", "url:https://x", "session:claude:abc"] }, here).id;
+    const a = core.write({ kind: "decision", key: "jobs", body: "v1" }, here).id;
+    const b = core.write({ kind: "decision", key: "jobs", body: "v2", links: [a, "file:docs/adr.md", "commit:99c19a2abcdef", "url:https://x", "session:claude:abc"] }, here).id;
     // hand-made duplicate key without supersedes link
-    vault.handEdit(mem({ id: "m77", project: "ghost", kind: "decision", key: "perps", body: "dup", created: "2031-01-01T00:00:00Z", status: "active" }));
+    vault.handEdit(mem({ id: "m77", project: "acme", kind: "decision", key: "jobs", body: "dup", created: "2031-01-01T00:00:00Z", status: "active" }));
     core.reindex({ project: "*" });
     core.write({ kind: "fact", body: "elsewhere" }, { project: "beta", area: "" });
-    const g = core.graph("ghost");
+    const g = core.graph("acme");
     expect(g.nodes.map((n) => n.id).sort()).toEqual([a, b, "commit:99c19a2abcdef", "file:docs/adr.md", "m77", "session:claude:abc"].sort());
-    expect(g.nodes.find((n) => n.id === "commit:99c19a2abcdef")).toMatchObject({ type: "commit", label: "99c19a2", project: "ghost" });
-    expect(g.nodes.find((n) => n.id === a)).toMatchObject({ type: "memory", label: "decision:perps", kind: "decision" });
+    expect(g.nodes.find((n) => n.id === "commit:99c19a2abcdef")).toMatchObject({ type: "commit", label: "99c19a2", project: "acme" });
+    expect(g.nodes.find((n) => n.id === a)).toMatchObject({ type: "memory", label: "decision:jobs", kind: "decision" });
     expect(g.edges).toContainEqual({ from: b, to: a, type: "supersedes" });
     expect(g.edges).toContainEqual({ from: b, to: a, type: "link" });
     expect(g.edges).toContainEqual({ from: b, to: "file:docs/adr.md", type: "link" });
@@ -176,11 +176,11 @@ describe("close / edit / list / brief / graph", () => {
 describe("vault sync", () => {
   test("startup mirrors vault.all(); hand edits committed and re-mirrored on reindex; full rebuild", async () => {
     const v = new FakeVault(join(home, "vault2"));
-    v.files.set("m5", mem({ id: "m5", project: "ghost", body: "albatross memory" }));
-    v.files.set("m6", mem({ id: "m6", project: "ghost", body: "albatross old", status: "superseded" }));
+    v.files.set("m5", mem({ id: "m5", project: "acme", body: "albatross memory" }));
+    v.files.set("m6", mem({ id: "m6", project: "acme", body: "albatross old", status: "superseded" }));
     const { core: c } = makeCore(tmp("hifz-core-"), {}, v);
     expect((await c.search("albatross")).map((h) => h.id)).toEqual(["m5"]);
-    v.handEdit(mem({ id: "m5", project: "ghost", body: "petrel memory" }));
+    v.handEdit(mem({ id: "m5", project: "acme", body: "petrel memory" }));
     v.files.delete("m6");
     const r = c.reindex();
     expect(v.commits).toEqual(["hifz: edit m5"]);

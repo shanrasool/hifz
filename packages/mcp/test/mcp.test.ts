@@ -63,9 +63,11 @@ describe("mcp stdio", () => {
     s.raw("not json");
     const list = await s.rpc("tools/list");
     const names = list.result.tools.map((t: any) => t.name);
-    expect(names).toEqual(["hifz_search", "hifz_get", "hifz_write", "hifz_close", "hifz_brief", "hifz_ask", "agent_run", "agent_status", "agent_list",
-      "mem_search", "mem_get", "mem_write", "mem_close", "mem_brief"]);
-    const legacy = list.result.tools.find((t: any) => t.name === "mem_write");
+    expect(names).toEqual(["hifz_search", "hifz_get", "hifz_write", "hifz_close", "hifz_brief", "hifz_ask", "agent_run", "agent_status", "agent_list"]);
+    const withAliases = spawnServer({ HIFZ_HOME: home, HIFZ_CWD: proj, FAKE_PROJ: proj, HIFZ_MEM_ALIASES: "1" });
+    const aliased = await withAliases.rpc("tools/list");
+    expect(aliased.result.tools.map((t: any) => t.name).slice(9)).toEqual(["mem_search", "mem_get", "mem_write", "mem_close", "mem_brief"]);
+    const legacy = aliased.result.tools.find((t: any) => t.name === "mem_write");
     expect(legacy.inputSchema.required).toEqual(["kind", "body"]);
     expect(Object.keys(legacy.inputSchema.properties)).toEqual(["kind", "body", "key", "project", "area", "tags"]);
     expect((await s.rpc("ping")).result).toEqual({});
@@ -108,13 +110,13 @@ describe("mcp stdio", () => {
     const d = await startDaemon({ home, port: 0, core, adapters: [adapter], brains: fakeBrains(), scanProcesses: () => [], agentPollMs: 60_000 });
     cleanups.push(() => d.stop());
     const s = spawnServer({ HIFZ_HOME: home, HIFZ_CWD: proj, FAKE_PROJ: "/unused", HIFZ_AGENT: "codex" });
-    expect((await s.tool("hifz_write", { kind: "decision", body: "use phoenix for perps", key: "perps" })).text).toBe("m1 saved");
+    expect((await s.tool("hifz_write", { kind: "decision", body: "use postgres for jobs", key: "jobs" })).text).toBe("m1 saved");
     expect(core.mems.get("m1")?.source).toEqual({ agent: "codex", via: "mcp" });
     expect(core.reindexed).toEqual([]);
-    await s.tool("hifz_search", { q: "phoenix" });
+    await s.tool("hifz_search", { q: "postgres" });
     expect(core.reindexed).toEqual([{ project: "demo" }]); // first search reindexes the current project
-    const ask = await s.tool("hifz_ask", { q: "phoenix" });
-    expect(ask).toEqual({ text: "answer for phoenix [m1]\ncited: m1", isError: false });
+    const ask = await s.tool("hifz_ask", { q: "postgres" });
+    expect(ask).toEqual({ text: "answer for postgres [m1]\ncited: m1", isError: false });
 
     const pend = await s.tool("agent_run", { agent: "claude", prompt: "fix it", mode: "auto" });
     expect(pend.text).toContain("pending_approval");
@@ -144,7 +146,7 @@ describe("mcp stdio", () => {
     const r = await t.call("hifz_search", { q: "x" });
     expect(r.isError).toBe(true);
     expect(r.text).toContain("hifz daemon not running");
-    expect(TOOLS.length).toBe(14);
+    expect(TOOLS.length).toBe(9);
   });
 });
 

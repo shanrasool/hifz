@@ -20,9 +20,10 @@ export function defaultConfig(home: string): HifzConfig {
     skipDirs: [...DEFAULT_SKIP_DIRS],
     daemon: { port: 4848 },
     models: {
-      search: { provider: "opencode", model: "" }, // "" = provider default
-      capture: { provider: "ollama", model: "" },
-      embed: { provider: "ollama", model: "qwen3-embedding:0.6b" },
+      // "auto" = the first installed agent CLI (claude, opencode); model "" = that provider's default
+      search: { provider: "auto", model: "" },
+      capture: { provider: "auto", model: "" },
+      embed: { provider: "", model: "" }, // "" = keyword search only
     },
     providers: [
       { id: "claude", kind: "claude", label: "Claude" },

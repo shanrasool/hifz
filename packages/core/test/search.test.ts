@@ -25,7 +25,7 @@ describe("chunkMd", () => {
     expect(cs[1].line).toBe(6);
   });
   test("ftsQuery", () => {
-    expect(ftsQuery("phoenix perps-wave a", "AND")).toBe('"phoenix"* AND "perps"* AND "wave"*');
+    expect(ftsQuery("postgres jobs-wave a", "AND")).toBe('"postgres"* AND "jobs"* AND "wave"*');
     expect(ftsQuery("!!", "OR")).toBe("");
   });
 });
@@ -34,16 +34,16 @@ describe("index + keyword search", () => {
   let home: string, work: string, alpha: string, beta: string;
   let core: ReturnType<typeof makeCore>["core"];
   const ids = (hs: SearchHit[]) => hs.map((h) => h.id);
-  const section = (n: number) => `## Phoenix ${n}\nphoenix perps rollout notes number ${n}`;
+  const section = (n: number) => `## Postgres ${n}\npostgres jobs rollout notes number ${n}`;
 
   beforeAll(() => {
     home = tmp("hifz-search-"); work = join(home, "work");
     alpha = join(work, "alpha"); beta = join(work, "beta");
-    gitRepo(alpha, ["init alpha", "add phoenix perps docs"]);
+    gitRepo(alpha, ["init alpha", "add postgres jobs docs"]);
     gitRepo(join(alpha, "sub"), ["sub repo zeppelin commit"]);
     files(alpha, {
       "README.md": "# Alpha\nintro about widgets\n## Setup\ninstall the widget toolkit",
-      "web/docs/perps.md": "# Perps\n" + [1, 2, 3, 4, 5].map(section).join("\n"),
+      "web/docs/jobs.md": "# Jobs\n" + [1, 2, 3, 4, 5].map(section).join("\n"),
       "copy1/guide.md": "# Guide\n## Shared\nthe quokka section text is identical",
       "copy2/guide.md": "# Guide\n## Shared\nthe quokka section text is identical",
       "secret-notes.md": "# s\nquokka secret",
@@ -56,7 +56,7 @@ describe("index + keyword search", () => {
       "web/page.MDX": "# Page\nwombat mdx upper",
     });
     writeFileSync(join(alpha, "big.md"), "# big\nwombat " + "y ".repeat(210_000));
-    files(beta, { "README.md": "# Beta\nphoenix perps on beta" });
+    files(beta, { "README.md": "# Beta\npostgres jobs on beta" });
     gitRepo(beta, ["beta init"]);
     ({ core } = makeCore(home, { discovery: { auto: true, roots: [work], markers: [".git"] }, projects: {} }));
     // exclude via config needs an explicit project entry; emulate by reconfiguring alpha
@@ -71,7 +71,7 @@ describe("index + keyword search", () => {
     const ps = core.projects();
     expect(ps.map((p) => p.name).sort()).toEqual(["alpha", "beta"]);
     const docs = (q: string) => core.search(q, { limit: 50 });
-    return Promise.all([docs("quokka"), docs("wombat"), docs("zeppelin"), docs("phoenix")]).then(([q, w, z, ph]) => {
+    return Promise.all([docs("quokka"), docs("wombat"), docs("zeppelin"), docs("postgres")]).then(([q, w, z, ph]) => {
       expect((q[0] as any).path).toMatch(/^copy[12]\/guide\.md$/);
       expect(q.length).toBe(1); // copy2 is a duplicate section; secret/hidden/node_modules never indexed
       const wp = w.map((h) => (h as any).path).sort();
@@ -93,21 +93,21 @@ describe("index + keyword search", () => {
   });
 
   test("max 2 chunks per file", async () => {
-    const hs = await core.search("phoenix rollout", { limit: 50 });
-    expect(hs.filter((h) => h.type === "chunk" && h.path === "web/docs/perps.md").length).toBe(2);
+    const hs = await core.search("postgres rollout", { limit: 50 });
+    expect(hs.filter((h) => h.type === "chunk" && h.path === "web/docs/jobs.md").length).toBe(2);
   });
 
   test("AND first, OR fallback only when < 3 hits", async () => {
     expect(await core.search("toolkit xylophone")).toEqual([]); // README rewritten, no match at all
     const hs = await core.search("narwhals xylophone"); // AND: 0 → OR: README
     expect(hs.length).toBe(1);
-    core.write({ kind: "fact", project: "alpha", body: "phoenix perps alpha one" });
-    core.write({ kind: "fact", project: "alpha", body: "phoenix perps alpha two" });
-    core.write({ kind: "fact", project: "alpha", body: "phoenix perps alpha three" });
-    core.write({ kind: "fact", project: "alpha", body: "phoenix only, no second token" });
-    const and = await core.search("phoenix perps", { docs: false });
+    core.write({ kind: "fact", project: "alpha", body: "postgres jobs alpha one" });
+    core.write({ kind: "fact", project: "alpha", body: "postgres jobs alpha two" });
+    core.write({ kind: "fact", project: "alpha", body: "postgres jobs alpha three" });
+    core.write({ kind: "fact", project: "alpha", body: "postgres only, no second token" });
+    const and = await core.search("postgres jobs", { docs: false });
     expect(and.length).toBe(3); // ≥3 AND hits → no OR expansion
-    const few = await core.search("phoenix perps three", { docs: false });
+    const few = await core.search("postgres jobs three", { docs: false });
     expect(few.length).toBe(4); // 1 AND hit → OR adds the rest, AND hit first
     expect((few[0] as any).body).toContain("three");
   });
@@ -129,9 +129,9 @@ describe("index + keyword search", () => {
     for (let i = 0; i < 60; i++) core.write({ kind: "todo", project: "beta", body: `gannet task ${i}` });
     expect((await core.search("gannet", { limit: 500 })).length).toBe(50);
     expect((await core.search("gannet")).length).toBe(8);
-    const k = await core.search("phoenix", { kind: "fact", limit: 50 });
+    const k = await core.search("postgres", { kind: "fact", limit: 50 });
     expect(k.every((h) => h.type === "memory" && h.kind === "fact")).toBe(true);
-    expect((await core.search("phoenix", { docs: false, limit: 50 })).every((h) => h.type === "memory")).toBe(true);
+    expect((await core.search("postgres", { docs: false, limit: 50 })).every((h) => h.type === "memory")).toBe(true);
   });
 
   test("superseded/closed memories are not searchable", async () => {
@@ -142,10 +142,10 @@ describe("index + keyword search", () => {
   });
 
   test("getChunk with around", async () => {
-    const [h] = await core.search("Phoenix 3 rollout", { limit: 1 });
+    const [h] = await core.search("Postgres 3 rollout", { limit: 1 });
     expect(h.type).toBe("chunk");
     const v = core.getChunk(h.id, 1)!;
-    expect(v).toMatchObject({ id: h.id, project: "alpha", area: "web", path: "web/docs/perps.md", abs: join(alpha, "web/docs/perps.md"), fileChunks: 6 });
+    expect(v).toMatchObject({ id: h.id, project: "alpha", area: "web", path: "web/docs/jobs.md", abs: join(alpha, "web/docs/jobs.md"), fileChunks: 6 });
     expect(v.rows.length).toBe(3);
     const wide = core.getChunk(h.id, 99)!.rows; // around capped at 3
     expect(wide).toEqual(core.getChunk(h.id, 3)!.rows);

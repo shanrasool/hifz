@@ -9,13 +9,13 @@ const FIXTURE = [
   L({ type: "stream_event", event: { type: "message_start", message: { id: "msg1" } } }),
   L({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Let me look." } } }),
   L({ type: "assistant", message: { id: "msg1", content: [{ type: "text", text: "Let me look." }] } }),
-  L({ type: "assistant", message: { id: "msg1", content: [{ type: "tool_use", id: "tu1", name: "mcp__hifz__hifz_search", input: { q: "phoenix perps" } }] } }),
+  L({ type: "assistant", message: { id: "msg1", content: [{ type: "tool_use", id: "tu1", name: "mcp__hifz__hifz_search", input: { q: "postgres jobs" } }] } }),
   L({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tu1", content: [{ type: "text", text: "[m12] decision ..." }] }] } }),
   L({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{" } } }),
-  L({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: " Perps go via Phoenix [m12]" } } }),
+  L({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: " Jobs go via Postgres [m12]" } } }),
   L({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: " and docs [c34]." } } }),
-  L({ type: "assistant", message: { id: "msg2", content: [{ type: "text", text: " Perps go via Phoenix [m12] and docs [c34]." }] } }),
-  L({ type: "result", subtype: "success", is_error: false, duration_ms: 4321, result: "Let me look. Perps go via Phoenix [m12] and docs [c34]." }),
+  L({ type: "assistant", message: { id: "msg2", content: [{ type: "text", text: " Jobs go via Postgres [m12] and docs [c34]." }] } }),
+  L({ type: "result", subtype: "success", is_error: false, duration_ms: 4321, result: "Let me look. Jobs go via Postgres [m12] and docs [c34]." }),
 ];
 
 test("stream-json parser maps init, deltas, tool use and result", () => {
@@ -24,12 +24,12 @@ test("stream-json parser maps init, deltas, tool use and result", () => {
   expect(evs).toEqual([
     { type: "status", text: "claude claude-sonnet-5-5 ready" },
     { type: "delta", text: "Let me look." },
-    { type: "tool", name: "hifz_search", input: '{"q":"phoenix perps"}' },
-    { type: "status", text: "searching 'phoenix perps'" },
-    { type: "delta", text: " Perps go via Phoenix [m12]" },
+    { type: "tool", name: "hifz_search", input: '{"q":"postgres jobs"}' },
+    { type: "status", text: "searching 'postgres jobs'" },
+    { type: "delta", text: " Jobs go via Postgres [m12]" },
     { type: "delta", text: " and docs [c34]." },
     { type: "citations", ids: ["m12", "c34"] },
-    { type: "done", text: "Let me look. Perps go via Phoenix [m12] and docs [c34].", ms: 4321 },
+    { type: "done", text: "Let me look. Jobs go via Postgres [m12] and docs [c34].", ms: 4321 },
   ]);
   expect(p.finished).toBe(true);
   expect(p.end(0, "")).toEqual([]);
@@ -80,12 +80,12 @@ function fakeSpawn(lines: string[], code = 0, stderr = ""): SpawnFn & { calls: {
 test("ClaudeBrain.ask streams events from the process and passes the question on stdin", async () => {
   const spawn = fakeSpawn(FIXTURE);
   const b = new ClaudeBrain({ id: "claude", kind: "claude" }, spawn);
-  const evs = await collect(b.ask({ q: "how do perps work?", model: "claude-sonnet-5-5", project: "ghost-ai" }, { core: fakeCore([]), mcpCommand: ["hifz", "mcp"] }));
+  const evs = await collect(b.ask({ q: "how do jobs work?", model: "claude-sonnet-5-5", project: "acme-app" }, { core: fakeCore([]), mcpCommand: ["hifz", "mcp"] }));
   expect(evs.at(-1)).toMatchObject({ type: "done" });
-  expect(spawn.calls[0].stdin).toBe("how do perps work?");
+  expect(spawn.calls[0].stdin).toBe("how do jobs work?");
   expect(spawn.calls[0].cmd[0]).toBe("claude");
   expect(spawn.calls[0].env.HIFZ_BRAIN).toBe("1");
-  expect(spawn.calls[0].cmd.join(" ")).toContain('Current project: ghost-ai');
+  expect(spawn.calls[0].cmd.join(" ")).toContain('Current project: acme-app');
 });
 
 test("ClaudeBrain.complete parses --output-format json", async () => {

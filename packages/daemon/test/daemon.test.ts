@@ -324,7 +324,7 @@ describe("daemon", () => {
 
   test("models + SSE ask", async () => {
     const { client, d, core } = await setup();
-    core.write({ kind: "fact", body: "perps use phoenix", project: "demo" });
+    core.write({ kind: "fact", body: "jobs use postgres", project: "demo" });
     const m = await client.models();
     expect(m.providers[0]).toMatchObject({ id: "fake", available: true });
     expect(m.tasks.search).toEqual({ provider: "fake", model: "m1" });
@@ -332,13 +332,13 @@ describe("daemon", () => {
     await expect(client.setModel("search", { provider: "nope", model: "x" })).rejects.toMatchObject({ code: "bad_input" });
     await expect(client.setModel("bogus" as any, { provider: "fake", model: "x" })).rejects.toMatchObject({ code: "bad_input" });
 
-    const res = await fetch(d.url + "/v1/ask", { method: "POST", headers: { "x-hifz-token": d.token, "content-type": "application/json" }, body: JSON.stringify({ q: "phoenix" }) });
+    const res = await fetch(d.url + "/v1/ask", { method: "POST", headers: { "x-hifz-token": d.token, "content-type": "application/json" }, body: JSON.stringify({ q: "postgres" }) });
     expect(res.headers.get("content-type")).toBe("text/event-stream");
     const raw = await res.text();
     expect(raw.startsWith("data: ")).toBe(true);
     const evs = [];
-    for await (const e of client.ask({ q: "phoenix", project: "demo" })) evs.push(e);
+    for await (const e of client.ask({ q: "postgres", project: "demo" })) evs.push(e);
     expect(evs.map((e) => e.type)).toEqual(["status", "delta", "delta", "citations", "done"]);
-    expect(evs.at(-1)).toMatchObject({ type: "done", text: "answer for phoenix [m1]" });
+    expect(evs.at(-1)).toMatchObject({ type: "done", text: "answer for postgres [m1]" });
   });
 });

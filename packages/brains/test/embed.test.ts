@@ -35,8 +35,8 @@ test("Ollama provider uses native /api/embed with batching; dims discovered", as
   expect(e.dims).toBe(4);
   expect(f.reqs.map((r) => r.body.input.length)).toEqual([32, 32, 6]);
   expect(f.reqs[0].url).toBe("http://127.0.0.1:11434/api/embed");
-  await e.embed(["perps"], "query");
-  expect(f.reqs.at(-1)!.body.input).toEqual([QWEN3_QUERY + "perps"]);
+  await e.embed(["jobs"], "query");
+  expect(f.reqs.at(-1)!.body.input).toEqual([QWEN3_QUERY + "jobs"]);
 });
 
 test("openai-compatible /v1/embeddings, re-sorted by index", async () => {
@@ -51,8 +51,8 @@ test("openai-compatible /v1/embeddings, re-sorted by index", async () => {
 });
 
 const MEMS = [
-  mem("m1", "Perps route through Phoenix because its order books are deepest on Solana.", { key: "perps-venue" }),
-  mem("m2", "Wallet onboarding uses passkeys; seed phrases rejected for retention reasons.", { key: "wallet-onboarding" }),
+  mem("m1", "Jobs route through Postgres because its row locks are cheapest at our scale.", { key: "jobs-queue" }),
+  mem("m2", "Signup uses magic links; passwords rejected for support-load reasons.", { key: "wallet-onboarding" }),
   mem("m3", "Buildings art direction: isometric low-poly, warm palette, no outlines.", { key: "art-direction" }),
   mem("m4", "Daemon binds 127.0.0.1 only and needs the token header on every request.", { key: "" }),
 ];
@@ -60,7 +60,7 @@ const MEMS = [
 test("deriveQueries uses key words + a few rare body words, never the full body", () => {
   const qs = deriveQueries(MEMS);
   expect(qs.map((q) => q.id)).toEqual(["m1", "m2", "m3", "m4"]);
-  expect(qs[0].q.startsWith("perps venue ")).toBe(true);
+  expect(qs[0].q.startsWith("jobs queue ")).toBe(true);
   for (const [i, q] of qs.entries()) {
     const n = q.q.split(" ").length;
     expect(n).toBeLessThanOrEqual(MEMS[i].key.split("-").filter(Boolean).length + 4);

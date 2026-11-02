@@ -316,7 +316,7 @@ export interface ProviderInfo { id: string; kind: ProviderKind; label: string; a
 export interface ChatMessage { role: "system" | "user" | "assistant"; content: string }
 
 export type AskEvent =
-  | { type: "status"; text: string } // e.g. "searching 'phoenix perps'"
+  | { type: "status"; text: string } // e.g. "searching 'postgres jobs'"
   | { type: "tool"; name: string; input: string }
   | { type: "delta"; text: string } // streamed answer text, citations inline as [m12] / [c34]
   | { type: "citations"; ids: string[] }

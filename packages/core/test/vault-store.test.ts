@@ -78,7 +78,7 @@ describe("vault store", () => {
     expect(() => v.save([mem({ body: "  " })], "write")).toThrow();
     expect(v.read("../etc/passwd")).toBeNull();
     expect(projectFolder("*")).toBe("_global");
-    expect(projectFolder("ghost-ai.pc_2")).toBe("ghost-ai.pc_2");
+    expect(projectFolder("acme-app.pc_2")).toBe("acme-app.pc_2");
   });
 
   test("newId format and uniqueness", () => {

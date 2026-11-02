@@ -152,7 +152,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     if (!b?.q || typeof b.q !== "string") throw new HifzError("bad_input", "q required");
     const choice = b.model?.provider ? b.model : brains.choice("search");
     const brain = brains.get(choice.provider);
-    if (!brain) throw new HifzError("bad_input", `unknown provider '${choice.provider}'`);
+    if (!brain) throw new HifzError(choice.provider === "auto" ? "unavailable" : "bad_input", choice.provider === "auto"
+      ? "no LLM available for hifz_ask: install the claude or opencode CLI, or set [models.search] in config.toml"
+      : `unknown provider '${choice.provider}'`);
     const ac = new AbortController();
     c.req.signal.addEventListener("abort", () => ac.abort());
     const here = b.cwd ? scopeOf(b.cwd) : b.project ? { project: b.project, area: "" } : undefined;
@@ -304,8 +306,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       const task = p.task as ModelTask;
       if (!MODEL_TASKS.includes(task)) throw new HifzError("bad_input", `task: ${MODEL_TASKS.join("|")}`);
       const b = await body();
-      if (typeof b?.provider !== "string" || typeof b?.model !== "string" || !b.model) throw new HifzError("bad_input", "{provider, model} required");
-      if (!brains.get(b.provider)) throw new HifzError("bad_input", `unknown provider '${b.provider}'`);
+      const auto = b?.provider === "auto";
+      if (typeof b?.provider !== "string" || typeof b?.model !== "string" || (!b.model && !auto)) throw new HifzError("bad_input", "{provider, model} required");
+      if (!auto && !brains.get(b.provider)) throw new HifzError("bad_input", `unknown provider '${b.provider}'`);
       brains.setChoice(task, { provider: b.provider, model: b.model });
       return brains.choice(task);
     }],

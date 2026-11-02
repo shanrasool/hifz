@@ -5,7 +5,7 @@ import { ASK_SYSTEM, JSON_ONLY, clip, parseCitations, stripThink, thinkFilter } 
 import { TOOL_DEFS, retrieveContext, runTool } from "./tools.ts";
 
 export const MAX_STEPS = 6;
-export const LLAMA_SERVER = "/opt/homebrew/bin/llama-server";
+export const LLAMA_SERVER = Bun.which("llama-server") ?? "llama-server";
 
 export function v1Base(baseURL: string): string {
   const b = baseURL.replace(/\/+$/, "");

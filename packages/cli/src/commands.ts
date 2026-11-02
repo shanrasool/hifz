@@ -139,7 +139,9 @@ const COMMANDS: Record<string, Cmd> = {
       const core = await x.f.openCore(x.home);
       try {
         const brains = await x.f.brains(core), choice = brains.choice("search"), brain = brains.get(choice.provider);
-        if (!brain) throw new HifzError("bad_input", `search model provider '${choice.provider}' not configured`);
+        if (!brain) throw new HifzError("bad_input", choice.provider === "auto"
+          ? "no LLM available: install the claude or opencode CLI, or set [models.search] in config.toml"
+          : `search model provider '${choice.provider}' not configured`);
         await renderAsk(x, brain.ask({ q, model: choice.model, ...(project ? { project } : {}) },
           { core, mcpCommand: x.f.mcpCommand(), here: project ? { project, area: "" } : core.scopeOf(x.io.cwd) }));
       } finally { core.shutdown(); }

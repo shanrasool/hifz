@@ -13,18 +13,18 @@ skipDirs = [
 
 [discovery]
 auto = true                      # false = only [projects.*] and registered cwds
-roots = ["~/Documents/work"]     # default []: direct child dirs of each root that contain a marker become projects
+roots = ["~/code"]               # default []: direct child dirs of each root that contain a marker become projects
 markers = [".git"]               # e.g. [".git", "package.json"]
 
 # Explicit projects. The table name is the project name (lowercase [a-z0-9-]); it wins over discovered names.
 # Discovered / registered projects are named after their folder, slugified; collisions get -2, -3.
-[projects.ghost-ai]
-path = "~/Documents/work/ghost-ai"
+[projects.acme-app]
+path = "~/Documents/work/acme-app"
 # docGlobs = ["**/*.md", "**/*.mdx"]          # default; relative to the project root
 # exclude = []                                 # globs relative to the project root (dirs and files)
 
-[projects.proof-of-war]
-path = "~/Documents/work/proof of war"
+[projects.space-game]
+path = "~/Documents/work/space game"
 exclude = ["ProofOfWar/buildings/buildings", "testtail"]   # stale copies
 
 [projects.notes]
@@ -35,17 +35,20 @@ docGlobs = ["**/*.md", "journal/**/*.txt"]
 port = 4848                      # binds 127.0.0.1 only
 
 # Which provider + model runs each task. model = "" means the provider's default.
-[models.search]                  # hifz_ask / ⌘K agentic search
-provider = "opencode"
+# provider = "auto" reuses an agent CLI you already have: claude (capture uses haiku), then opencode.
+[models.search]                  # hifz_ask / agentic search
+provider = "auto"
 model = ""
 
 [models.capture]                 # auto-capture of memories from transcripts
-provider = "ollama"
+provider = "auto"
 model = ""
 
-[models.embed]                   # vectors for hybrid search
-provider = "ollama"
-model = "qwen3-embedding:0.6b"
+[models.embed]                   # vectors for hybrid search; provider = "" = keyword search only (default)
+provider = ""
+model = ""
+# provider = "ollama"            # e.g. local Ollama:
+# model = "embeddinggemma"
 
 # Providers. kind = "claude" | "opencode" | "openai-compatible".
 # Defaults: claude, opencode, ollama (http://127.0.0.1:11434/v1). Keys never go here: name an env var in apiKeyEnv.

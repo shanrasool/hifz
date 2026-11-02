@@ -3,10 +3,10 @@ import type { Brain, ChatMessage } from "@hifz/core";
 import { LESSON_SYSTEM, buildCapturePrompt, extractCandidates, hasSecret, isAutoLesson, parseCandidates, redact } from "../src/capture.ts";
 import { mem } from "./fakes.ts";
 
-const scope = { project: "ghost-ai", area: "server" };
+const scope = { project: "acme-app", area: "server" };
 const existing = [
-  mem("m10", "Status: perps engine compiles, fills not wired yet.", { kind: "status", key: "status-server", area: "server" }),
-  mem("m11", "Use Phoenix for perps because books are deepest.", { key: "perps-venue" }),
+  mem("m10", "Status: jobs engine compiles, fills not wired yet.", { kind: "status", key: "status-server", area: "server" }),
+  mem("m11", "Use Postgres for jobs because locks are cheapest.", { key: "jobs-queue" }),
   mem("m12", "Add rate limiting to the quote endpoint.", { kind: "todo", key: "quote-rate-limit" }),
   mem("m13", "User wants terse replies.", { kind: "preference", key: "terse", project: "*" }),
 ];
@@ -27,7 +27,7 @@ test("redact hides common secrets and leaves prose alone", () => {
   for (const leak of ["abcdefghijklmnopqrstuvwxyz0123456789", "sk-proj-ABC", "ghp_abc", "AKIAIOSFODNN7EXAMPLE", "hunter2", "s3cretpw", "\nabc\n", "abab", "abcdefghijklmnop.qrs"]) expect(r).not.toContain(leak);
   expect(r).toContain("password: [REDACTED]");
   expect(r).toContain("postgres://[REDACTED]@db.internal");
-  const prose = "Decided to use Phoenix for perps because the order books are deeper; commit f2b1400.";
+  const prose = "Decided to use Postgres for jobs because row locks are cheaper; commit f2b1400.";
   expect(redact(prose)).toBe(prose);
   expect(hasSecret(prose)).toBe(false);
 });
@@ -36,7 +36,7 @@ test("prompt carries legacy criteria, existing memories, and redacts when not lo
   const msgs = buildCapturePrompt({ transcript: "user: my key is sk-ant-api03-zzzzzzzzzzzzzzzzzzzzzzzzzz ok", existing, scope, local: false });
   const sys = msgs[0].content;
   for (const s of ["REJECTED:", "status-<area>", "DONE:", "preference", "feedback", "Never capture: secrets", "1-3 terse sentences"]) expect(sys).toContain(s);
-  expect(msgs[1].content).toContain("m11 [decision perps-venue]");
+  expect(msgs[1].content).toContain("m11 [decision jobs-queue]");
   expect(msgs[1].content).toContain("m13 [preference terse] (*)");
   expect(msgs[1].content).not.toContain("zzzzzzzz");
   const local = buildCapturePrompt({ transcript: "x".repeat(30000) + "TAIL", existing: [], scope, local: true });
@@ -47,11 +47,11 @@ test("prompt carries legacy criteria, existing memories, and redacts when not lo
 
 const RAW = JSON.stringify({ candidates: [
   { kind: "decision", key: "Auth Flow", body: "Use magic links for login because passwords caused support load.", rationale: "explicit user decision", confidence: 0.95, evidence: "user: lets do magic links, token=abcdef1234567890xyz" },
-  { kind: "status", key: "", body: "Perps engine compiles and fills are wired; next is liquidations.", confidence: 0.8, evidence: "" },
+  { kind: "status", key: "", body: "Jobs engine compiles and fills are wired; next is liquidations.", confidence: 0.8, evidence: "" },
   { kind: "decision", key: "", body: "REJECTED: websocket polling for fills, it dropped messages under load.", confidence: 0.7 },
   { kind: "todo", key: "quote-rate-limit", body: "DONE: rate limiting added to the quote endpoint.", supersedes: "m12", confidence: 0.9 },
   { kind: "preference", body: "User wants commit messages in imperative mood, under 60 chars.", confidence: 2 },
-  { kind: "decision", key: "perps-venue", body: "Use Phoenix for perps because books are deepest.", confidence: 0.9 },
+  { kind: "decision", key: "jobs-queue", body: "Use Postgres for jobs because locks are cheapest.", confidence: 0.9 },
   { kind: "decision", body: "Use magic links for login because passwords caused support load.", confidence: 0.9 },
   { kind: "opinion", body: "This is not a valid kind of memory at all.", confidence: 0.9 },
   { kind: "fact", body: "short", confidence: 0.9 },
@@ -64,11 +64,11 @@ test("parseCandidates validates, normalizes, dedupes and hints supersedes", () =
   const out = parseCandidates("Sure! ```json\n" + RAW + "\n```", { existing, scope });
   const bodies = out.map((c) => c.candidate.body);
   expect(out.length).toBe(5);
-  expect(bodies).not.toContain("Use Phoenix for perps because books are deepest."); // identical to m11
+  expect(bodies).not.toContain("Use Postgres for jobs because locks are cheapest."); // identical to m11
   expect(bodies.filter((b) => b.startsWith("Use magic links")).length).toBe(1);
 
   const auth = out.find((c) => c.candidate.key === "auth-flow")!;
-  expect(auth.candidate).toEqual({ kind: "decision", body: "Use magic links for login because passwords caused support load.", project: "ghost-ai", area: "server", source: { agent: "capture", via: "inbox" }, key: "auth-flow" });
+  expect(auth.candidate).toEqual({ kind: "decision", body: "Use magic links for login because passwords caused support load.", project: "acme-app", area: "server", source: { agent: "capture", via: "inbox" }, key: "auth-flow" });
   expect(auth.evidence).not.toContain("abcdef1234567890xyz");
   expect(auth.supersedesHint).toBeUndefined();
 
