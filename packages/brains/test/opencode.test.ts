@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { OpencodeBrain, SESSION_RULES, opencodeConfig, opencodeEventMapper, providerModels, splitModel } from "../src/opencode.ts";
+import { OpencodeBrain, SESSION_RULES, fatalRetry, opencodeConfig, opencodeEventMapper, providerModels, splitModel } from "../src/opencode.ts";
 import type { ProcHandle, SpawnFn } from "../src/proc.ts";
 import { collect, fakeCore } from "./fakes.ts";
 
@@ -49,6 +49,37 @@ test("event mapper: errors, permission asks and early idle", () => {
   expect(m2.map({ type: "session.error", properties: { sessionID: S, error: { name: "ProviderAuthError", data: { message: "no key" } } } })).toEqual([{ type: "error", error: "no key" }]);
   const m3 = opencodeEventMapper(S);
   expect(m3.map({ type: "message.updated", properties: { sessionID: S, info: { id: "a", sessionID: S, role: "assistant", error: { name: "APIError", data: { message: "boom" } } } } })).toEqual([{ type: "error", error: "boom" }]);
+});
+
+const QUOTA = { type: "session.status", properties: { sessionID: S, status: { type: "retry", attempt: 1, message: "Free usage exceeded, subscribe to Go", next: 2,
+  action: { reason: "free_tier_limit", provider: "opencode", title: "Free limit reached" } } } };
+
+test("retry with an action (free tier quota) is fatal, plain retries are not", () => {
+  expect(fatalRetry(QUOTA, S)).toBe("Free limit reached: Free usage exceeded, subscribe to Go");
+  expect(fatalRetry(QUOTA, "ses_other")).toBeNull();
+  expect(fatalRetry({ type: "session.status", properties: { sessionID: S, status: { type: "retry", attempt: 1, message: "rate limited" } } }, S)).toBeNull();
+  const m = opencodeEventMapper(S);
+  expect(m.map(QUOTA)).toEqual([{ type: "error", error: "Free limit reached: Free usage exceeded, subscribe to Go" }]);
+  expect(m.done).toBe(true);
+});
+
+test("complete() aborts and throws instead of hanging on a quota retry", async () => {
+  let aborted = false, release!: () => void;
+  const stuck = new Promise<void>((r) => (release = r));
+  const client = () => ({
+    event: { subscribe: async () => ({ stream: (async function* () { await Bun.sleep(5); yield QUOTA; })() }) },
+    session: {
+      create: async () => ({ data: { id: S } }),
+      prompt: async () => { await stuck; return { data: { info: { role: "assistant", error: { name: "MessageAbortedError" } }, parts: [] } }; },
+      abort: async () => { aborted = true; release(); return { data: true }; },
+      delete: async () => ({ data: true }),
+    },
+  }) as any;
+  const spawn: SpawnFn = () => ({ lines: (async function* () { yield "opencode server listening on http://127.0.0.1:50124"; })(), stderr: Promise.resolve(""), exited: new Promise(() => {}), kill() {} });
+  const b = new OpencodeBrain({ id: "opencode", kind: "opencode" }, null, { spawn, client });
+  await expect(b.complete({ model: "opencode/free", json: true, messages: [{ role: "user", content: "x" }] })).rejects.toThrow("Free limit reached");
+  expect(aborted).toBe(true);
+  b.dispose();
 });
 
 test("models come from server providers as provider/model ids", () => {

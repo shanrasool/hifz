@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { Brain, ChatMessage } from "@hifz/core";
-import { buildCapturePrompt, extractCandidates, hasSecret, parseCandidates, redact } from "../src/capture.ts";
+import { LESSON_SYSTEM, buildCapturePrompt, extractCandidates, hasSecret, isAutoLesson, parseCandidates, redact } from "../src/capture.ts";
 import { mem } from "./fakes.ts";
 
 const scope = { project: "ghost-ai", area: "server" };
@@ -110,4 +110,23 @@ test("extractCandidates calls the brain in json mode, retries once on junk, reda
   expect(none.seen.length).toBe(1);
   expect(await extractCandidates(none, "m", { transcript: "  ", existing, scope, local: true })).toEqual([]);
   expect(none.seen.length).toBe(1);
+});
+
+describe("lessons", () => {
+  const scope = { project: "demo", area: "" } as const;
+  test("lesson candidates keep their tag and project; only explicit ones auto-save", () => {
+    const raw = JSON.stringify({ candidates: [
+      { kind: "feedback", key: "run-tests", body: "When finishing a change, run bun test — not just tsc, because tests caught a regression.", tags: ["lesson"], confidence: 0.95, project: "" },
+      { kind: "feedback", key: "lockfile", body: "When adding deps, keep bun.lock committed — not deleted, because CI installs frozen.", tags: ["lesson"], confidence: 0.7, project: "" },
+      { kind: "feedback", key: "tone", body: "User wants terse replies with no filler words at all.", confidence: 0.95 },
+    ] });
+    const c = parseCandidates(raw, { existing: [], scope });
+    expect(c[0].candidate).toMatchObject({ kind: "feedback", project: "demo", tags: ["lesson"] });
+    expect(c.map(isAutoLesson)).toEqual([true, false, false]);
+  });
+  test("lessons mode swaps the system prompt", () => {
+    const m = buildCapturePrompt({ transcript: "USER: no, wrong", existing: [], scope, local: true, mode: "lessons" });
+    expect(m[0].content).toBe(LESSON_SYSTEM);
+    expect(buildCapturePrompt({ transcript: "x", existing: [], scope, local: true })[0].content).toContain('tags MUST include "lesson"');
+  });
 });

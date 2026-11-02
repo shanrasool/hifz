@@ -102,12 +102,20 @@ export function claudeAdapter(o: AdapterOpts = {}): AgentAdapter {
     const sess = readJson(join(P.sessions, `${pid}.json`));
     const dir = join(P.projects, claudeSlug(sess?.cwd ?? cwd));
     if (sess?.sessionId) { const f = join(dir, sess.sessionId + ".jsonl"); if (existsSync(f)) return { file: f, sessionId: sess.sessionId }; }
-    // no session file: newest transcript for this cwd (approximate)
+    // no transcript for the pid's session (new session, nothing written yet): newest transcript for this cwd (approximate).
+    // The id must name the file we read, or `claude --resume <id>` fails with "No conversation found".
     try {
       const f = readdirSync(dir).filter((x) => x.endsWith(".jsonl")).map((x) => join(dir, x)).sort((a, b) => mtime(b) - mtime(a))[0];
-      return f ? { file: f, sessionId: sess?.sessionId ?? basename(f, ".jsonl") } : { file: "", sessionId: sess?.sessionId };
-    } catch { return { file: "", sessionId: sess?.sessionId }; }
+      return f ? { file: f, sessionId: basename(f, ".jsonl") } : { file: "" };
+    } catch { return { file: "" }; }
   }
+  // newest ai-title, else whatever we found last time (titles are written once, early, and scroll out of the tail)
+  const titles = new FileCache<string>(), lastTitle = new Map<string, string>();
+  const aiTitle = (file: string) => titles.get(file, () => {
+    for (const l of tailLines(file, 256 << 10).reverse()) if (l.includes('"ai-title"')) { const e = parse(l); if (e?.aiTitle) { lastTitle.set(file, clip(e.aiTitle, 120)); break; } }
+    if (!lastTitle.has(file)) lastTitle.set(file, summarize(file).title ?? "");
+    return lastTitle.get(file)!;
+  });
 
   function hooksEdit(mcpCommand: string[] | null): Edit {
     return jsonEdit(P.settings, (s) => {
@@ -175,7 +183,9 @@ export function claudeAdapter(o: AdapterOpts = {}): AgentAdapter {
     matchProcess: (p: ProcInfo) => matchAgent("claude", p),
     async liveInfo(p, cwd) {
       const { file, sessionId } = transcriptFor(p.pid, cwd);
-      return { ...(sessionId ? { sessionId } : {}), ...(file ? scanTail(file) : {}) };
+      if (!file) return {};
+      const title = aiTitle(file);
+      return { ...(sessionId ? { sessionId } : {}), transcriptPath: file, ...(title ? { title } : {}), ...scanTail(file) };
     },
     async sessions(opts) {
       const dirs = opts.cwd ? [join(P.projects, claudeSlug(opts.cwd))] : (() => { try { return readdirSync(P.projects).map((d) => join(P.projects, d)); } catch { return []; } })();

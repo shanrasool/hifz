@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AgentId, AgentInfo, InboxItem, Memory, MemoryWithChain, PermissionMode, RunWithLaunch } from "./types";
+import type { AgentId, AgentInfo, Alert, InboxItem, LiveSession, Memory, MemoryWithChain, PermissionMode, RunWithLaunch } from "./types";
+import { LESSON_TAG } from "./types";
 import { inTauri, ptyKill, ptySpawn, ptyWrite } from "./api/tauri";
 import { useKeys } from "./keys";
 import { useStore, writesToday } from "./store";
 import { C, fmt } from "./ui";
-import { AgentCards, LaunchCard, buildCards, type CardModel, type LaunchState } from "./components/AgentCards";
+import { AgentCards, LaunchCard, buildCards, liveState, liveWhere, type CardModel, type LaunchState } from "./components/AgentCards";
 import { Graph } from "./components/Graph";
 import { Inbox } from "./components/Inbox";
+import { Lessons, type LessonActs } from "./components/Lessons";
+import { Sidebar, type View } from "./components/Sidebar";
+import type { SessionActs, WatchTarget } from "./components/SessionView";
 import { MemoryCard } from "./components/MemoryCard";
 import { MemoryEditor, PickerModal, PromptModal, type EditorSpec } from "./components/MemoryEditor";
 import { Overlay, type PaletteAction } from "./components/Overlay";
@@ -16,7 +20,8 @@ import { ShortcutSheet } from "./components/ShortcutSheet";
 import { TerminalPanel, terminals, type TermTab } from "./components/Terminals";
 import { Timeline } from "./components/Timeline";
 
-type View = "mission" | "inbox" | "graph" | "settings";
+const VIEW_TITLE: Record<View, string> = { mission: "Mission control", inbox: "Inbox", graph: "Graph", lessons: "Lessons", settings: "Settings" };
+const SIDEBAR_KEY = "hifz.sidebar.collapsed";
 type Modal =
   | { type: "overlay"; mode: "palette" | "ask"; initial: string }
   | { type: "editor"; spec: EditorSpec }
@@ -39,7 +44,7 @@ function buildLaunch(a: AgentInfo | undefined, agent: AgentId, mode: PermissionM
 
 export function App({ onReconnect }: { onReconnect: () => void }) {
   const store = useStore();
-  const { api, memories, projects, agents, runs, sessions, inbox, health, cpu, toast, fail } = store;
+  const { api, memories, projects, agents, runs, sessions, inbox, alerts, health, cpu, toast, fail } = store;
 
   const [view, setView] = useState<View>("mission");
   const [focus, setFocus] = useState<"radar" | "agents" | "timeline">("radar");
@@ -54,12 +59,17 @@ export function App({ onReconnect }: { onReconnect: () => void }) {
   const [activeTab, setActiveTab] = useState<string | null>(null);
   const [launchSt, setLaunchSt] = useState<LaunchState>({ agent: "claude", mode: "default", prompt: "", project: "", confirm: null });
   const [modal, setModal] = useState<Modal>(null);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_KEY) === "1");
+  const [focusAlert, setFocusAlert] = useState<string | null>(null);
+  const toggleSidebar = useCallback(() => setCollapsed((c) => { localStorage.setItem(SIDEBAR_KEY, c ? "0" : "1"); return !c; }), []);
   const launchInput = useRef<HTMLInputElement>(null);
   const spawnedRuns = useRef(new Set<string>());
   const setLaunch = useCallback((p: Partial<LaunchState>) => setLaunchSt((s) => ({ ...s, ...p })), []);
 
   const cards = useMemo(() => buildCards(agents, runs), [agents, runs]);
-  const liveCount = agents.reduce((n, a) => n + a.live.length, 0);
+  const liveSessions = agents.flatMap((a) => a.live.filter((l) => l.sessionId || l.lastPrompt || l.runId));
+  const working = liveSessions.filter((l) => liveState(l) === "working").length;
+  const watching = useMemo(() => new Set(tabs.filter((t) => t.kind === "session" && t.session).map((t) => `${t.session!.agent}:${t.session!.id}`)), [tabs]);
 
   // ---------- selection ----------
   useEffect(() => {
@@ -160,24 +170,63 @@ export function App({ onReconnect }: { onReconnect: () => void }) {
 
   // ---------- card actions ----------
   const tabForRun = (runId?: string) => (runId ? tabs.find((t) => t.runId === runId || (t.ptyId && runs.find((r) => r.id === runId)?.terminalId === t.ptyId)) : undefined);
+  /** Open (or focus) the read-only live log of any agent session. */
+  const watch = useCallback((agent: AgentId, l: Pick<LiveSession, "sessionId" | "cwd" | "pid" | "scope">) => {
+    if (!l.sessionId) { toast(`${agent} pid ${l.pid} has no readable session yet`); return; }
+    const key = `watch:${agent}:${l.sessionId}`;
+    setView("mission"); setBig(false);
+    if (tabs.some((t) => t.key === key)) { setActiveTab(key); return; }
+    addTab({ key, title: `${agent} · ${l.scope.project || l.cwd.replace(/^.*\//, "") || "~"}`, kind: "session", agent, session: { agent, id: l.sessionId, cwd: l.cwd, pid: l.pid } });
+  }, [tabs, addTab, toast]);
   const attach = (c: CardModel) => {
     if (c.type === "run") { const t = tabForRun(c.run.id); if (t) setActiveTab(t.key); else openRunLog(c.run); return; }
     if (c.type !== "live") return;
+    // a terminal hifz launched is the real thing; everything else gets the live session log
     const t = tabForRun(c.live.runId);
-    if (t) { setActiveTab(t.key); setBig(false); return; }
-    if (api.mode === "mock") { addTab({ key: `demo:${Date.now()}`, title: `${c.agent.id} · ${c.live.cwd}`, kind: "demo" }); setBig(false); return; }
-    const resume = RESUME[c.agent.id];
-    if (!c.live.sessionId || !resume) { toast(`${c.agent.id} pid ${c.live.pid} runs outside hifz; nothing to attach to`); return; }
-    toast("resumed the session in a new terminal; the original process keeps running");
-    setBig(false);
-    void spawnTab(`${c.agent.id} · resume`, c.agent.bin ?? c.agent.id, resume(c.live.sessionId), c.live.cwd);
+    if (t && t.kind !== "log") { setActiveTab(t.key); setBig(false); return; }
+    watch(c.agent.id, c.live);
+  };
+  const stopLive = (agent: AgentId, pid: number) => {
+    const l = agents.find((a) => a.id === agent)?.live.find((x) => x.pid === pid);
+    api.stopAgent(agent, pid).then(() => toast(`stopping ${agent} pid ${pid}${l ? ` (${liveWhere(l)})` : ""}`)).catch(fail);
+    const t = l?.runId ? tabForRun(l.runId) : undefined;
+    if (t?.ptyId && !t.exited) void ptyKill(t.ptyId).catch(() => {});
   };
   const stop = (c: CardModel) => {
-    const runId = c.type === "run" ? c.run.id : c.type === "live" ? c.live.runId : undefined;
-    if (!runId) { toast("only runs launched by hifz can be stopped here"); return; }
-    api.runAction(runId, "stop").then(() => toast(`stopped ${runId}`)).catch(fail);
-    const t = tabForRun(runId);
+    if (c.type === "live") { stopLive(c.agent.id, c.live.pid); return; }
+    if (c.type !== "run") return;
+    api.runAction(c.run.id, "stop").then(() => toast(`stopped ${c.run.id}`)).catch(fail);
+    const t = tabForRun(c.run.id);
     if (t?.ptyId && !t.exited) void ptyKill(t.ptyId).catch(() => {});
+  };
+  const sessionActs: SessionActs = {
+    onStop: stopLive,
+    onResume: (t: WatchTarget) => {
+      const resume = RESUME[t.agent];
+      if (!resume) { toast(`${t.agent} has no resume command`); return; }
+      const bin = agents.find((a) => a.id === t.agent)?.bin ?? t.agent;
+      toast("continuing the conversation in a new terminal; the original process keeps running");
+      void spawnTab(`${t.agent} · resume`, bin, resume(t.id), t.cwd);
+    },
+  };
+  /** Text for an agent: typed into its PTY when hifz launched it, else copied. */
+  const handText = (a: Alert, text: string) => {
+    const t = a.runId ? tabForRun(a.runId) : undefined;
+    if (t?.ptyId && !t.exited) { void ptyWrite(t.ptyId, text).catch(fail); setActiveTab(t.key); setView("mission"); toast("typed into the agent's terminal — review, then press enter"); return; }
+    void navigator.clipboard?.writeText(text).then(() => toast(`copied — paste it into ${a.agent} pid ${a.pid}`)).catch(() => toast(text));
+  };
+  const openAlert = (a: Alert) => { setFocusAlert(a.id); setView("lessons"); setInspector(false); };
+  const newLesson = (seed?: { body: string; project: string; note?: string }) => setModal({ type: "editor", spec: {
+    title: "New lesson", saveLabel: "Save lesson", note: seed?.note ?? "a mistake agents should not repeat; sent to every agent at session start via hifz_brief",
+    initial: { kind: "feedback", body: seed?.body ?? "When …, … — not …, because …", project: seed?.project ?? (project || "*"), tags: [LESSON_TAG], source: { agent: "ui", via: "http" } },
+    onSave: (input) => api.write(input).then((r) => toast(`lesson ${r.id} saved`)),
+  } });
+  const lessonActs: LessonActs = {
+    onWatch: (a) => watch(a.agent, { sessionId: a.sessionId, cwd: a.cwd, pid: a.pid, scope: { project: a.project, area: "" } }),
+    onNewLesson: newLesson,
+    onEdit: (m) => editSupersede(m),
+    onOpen: (id) => openMemory(id),
+    onHand: handText,
   };
   const cardActs = {
     onSelect: (k: string) => { setSelCard(k); setFocus("agents"); },
@@ -191,7 +240,9 @@ export function App({ onReconnect }: { onReconnect: () => void }) {
     }).catch(fail),
     onNewSession: (agent: AgentId) => { setLaunch({ agent }); void launch(false, false, agent); },
     onLink: (a: AgentInfo) => { const cmd = `hifz install ${a.id}`; void navigator.clipboard?.writeText(cmd).catch(() => {}); toast(`run \`${cmd}\` (copied) to wire hifz into ${a.label}`); },
+    onAlert: openAlert,
   };
+  const selectAgent = (a: AgentInfo, l: LiveSession) => { setSelCard(`live:${a.id}:${l.pid}`); setFocus("agents"); watch(a.id, l); };
 
   // ---------- memory actions ----------
   const current = (): Memory | null => detail ?? memories.find((m) => m.id === selected) ?? null;
@@ -259,6 +310,8 @@ export function App({ onReconnect }: { onReconnect: () => void }) {
       case "2": go("mission"); setFocus("agents"); if (!selCard && cards[0]) setSelCard(cards[0].key); return true;
       case "3": go("inbox"); return true;
       case "4": go("graph"); return true;
+      case "6": go("lessons"); return true;
+      case "mod+b": toggleSidebar(); return true;
       case "5": go("mission"); setFocus("timeline"); setBig(false); setTimeout(() => document.getElementById("timeline")?.scrollIntoView({ behavior: "smooth", block: "nearest" })); return true;
       case "mod+i": if (selected) setInspector((x) => !x); return true;
       case "Escape":
@@ -297,7 +350,12 @@ export function App({ onReconnect }: { onReconnect: () => void }) {
       case "l": void launch(false, false); return true;
       case "shift+mod+l": if (!launchSt.prompt.trim()) { toast("type a prompt, then ⇧⌘⏎ runs headless"); launchInput.current?.focus(); } else void launch(true, false); return true;
       case "a": if (selC) attach(selC); else toast("select an agent card first (2, then J/K)"); return true;
-      case "mod+.": if (selC) stop(selC); return true;
+      case "mod+.": {
+        const t = tabs.find((x) => x.key === activeTab);
+        if (selC) stop(selC);
+        else if (t?.session?.pid) stopLive(t.session.agent, t.session.pid);
+        return true;
+      }
       case "mod+t": newShell(); return true;
       case "mod+w": if (activeTab) closeTab(activeTab); return true;
     }
@@ -308,6 +366,9 @@ export function App({ onReconnect }: { onReconnect: () => void }) {
     { label: "Go to Mission Control", hint: "1", run: () => go("mission") },
     { label: "Go to Inbox", hint: "3", run: () => go("inbox") },
     { label: "Go to Graph", hint: "4", run: () => go("graph") },
+    { label: "Go to Lessons", hint: "6", run: () => go("lessons") },
+    { label: "New lesson", run: () => newLesson() },
+    { label: "Toggle sidebar", hint: "⌘B", run: toggleSidebar },
     { label: "Settings", hint: "⌘,", run: () => go("settings") },
     { label: "New memory", hint: "N", run: () => newMemory() },
     { label: "Switch project", hint: "P", run: () => setModal({ type: "project" }) },
@@ -320,47 +381,54 @@ export function App({ onReconnect }: { onReconnect: () => void }) {
   return (
     <div className="app">
       <header className="header">
-        <div className="brand">HIFZ <span className="muted">/</span></div>
-        <nav className="nav" aria-label="Views">
-          {(["mission", "inbox", "graph", "settings"] as View[]).map((v) => (
-            <button key={v} aria-current={view === v ? "page" : undefined} onClick={() => go(v)}>{v === "mission" ? "mission control" : v}</button>
-          ))}
-        </nav>
-        <div className="stats">
-          <span><b style={{ color: C.accent }}>{liveCount}</b> live agents</span>
-          <span><b>{fmt(health?.counts.memories ?? memories.length)}</b> memories</span>
-          <span><b>{fmt(health?.counts.chunks ?? 0)}</b> chunks</span>
-          <span><b style={{ color: C.blue }}>{inbox.length}</b> inbox</span>
-          <span><b>{writesToday(memories)}</b> writes today</span>
+        <div className="brand"><span className="brand-mark" />HIFZ</div>
+        <div className="crumbs mono"><span className="muted">/</span><span>{VIEW_TITLE[view]}</span>
+          <button className="crumb-proj" onClick={() => setModal({ type: "project" })} title="Switch project (P)">{project || "all projects"} <span className="dim">▾</span></button>
         </div>
-        <span className="grow" />
-        {store.index && <span className="badge">indexing {store.index.phase} {store.index.done}/{store.index.total}</span>}
-        {api.mode === "mock" ? <button className="badge warn" onClick={onReconnect} title="daemon unreachable — showing seeded mock data. Click to retry.">mock · retry</button>
-          : !store.connected && <span className="badge warn">events offline</span>}
-        <button className="badge" onClick={() => setModal({ type: "project" })} title="Switch project (P)">{project || "all"} <span className="dim">P</span></button>
         <label className="searchbox" onClick={() => setModal({ type: "overlay", mode: "palette", initial: "" })}>
-          <span>&gt;</span>
-          <input aria-label="Search" placeholder="search or ask…" value="" readOnly
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
+          <input aria-label="Search" placeholder="search memories, ask, or run a command…" value="" readOnly
             onKeyDown={(e) => { if (e.key.length === 1 && !e.metaKey) { e.preventDefault(); setModal({ type: "overlay", mode: "palette", initial: e.key }); } }} />
           <kbd>⌘K</kbd>
         </label>
+        <span className="grow" />
+        <div className="stats">
+          <button className="stat" onClick={() => { go("mission"); setFocus("agents"); }} title={`${liveSessions.length} live agent sessions · ${working} working`}>
+            <span className={`dot${working ? " pulse" : ""}`} style={{ background: working ? C.accent : C.dim }} /><b>{liveSessions.length}</b><span>agents</span>{working > 0 && <span className="accent">{working} working</span>}
+          </button>
+          {alerts.length > 0 && (() => { const stuck = alerts.filter((a) => a.severity === "warn").length; return (
+            <button className={`stat${stuck ? " warn" : ""}`} onClick={() => go("lessons")} title="agents stuck, looping or corrected — open Lessons">
+              <span style={{ color: stuck ? undefined : C.amber }}>⚠</span><b>{stuck || alerts.length}</b><span>{stuck ? "stuck" : "alerts"}</span>{stuck && alerts.length > stuck ? <span className="dim">+{alerts.length - stuck}</span> : null}
+            </button>); })()}
+          <button className="stat" onClick={() => go("inbox")} title="auto-captured candidates waiting for review"><b style={{ color: inbox.length ? C.blue : undefined }}>{inbox.length}</b><span>inbox</span></button>
+          <span className="stat" title={`${fmt(health?.counts.chunks ?? 0)} doc chunks indexed · ${writesToday(memories)} written today`}><b>{fmt(health?.counts.memories ?? memories.length)}</b><span>memories</span><span className="dim">+{writesToday(memories)} today</span></span>
+        </div>
+        {store.index && <span className="badge" title="indexing">⟳ {store.index.phase} {store.index.done}/{store.index.total}</span>}
+        {api.mode === "mock" ? <button className="badge warn" onClick={onReconnect} title="daemon unreachable — showing seeded mock data. Click to retry.">mock · retry</button>
+          : !store.connected && <span className="badge warn">events offline</span>}
       </header>
 
+      <div className="shell">
+        <Sidebar collapsed={collapsed} onToggle={toggleSidebar} view={view} go={go} inbox={inbox.length} alerts={alerts}
+          agents={agents} onAgent={selectAgent} projects={projects} project={project} onProject={focusProject}
+          mode={api.mode} connected={store.connected} onReconnect={onReconnect} />
       <main className="main">
         <div className="mission" style={view === "mission" ? undefined : { display: "none" }}>
-          <AgentCards cards={cards} selected={selCard} cpu={cpu} sessions={sessions} memories={memories} act={cardActs}
+          <AgentCards cards={cards} selected={selCard} cpu={cpu} sessions={sessions} memories={memories} alerts={alerts} watching={watching} act={cardActs}
             launch={<LaunchCard agents={agents} projects={projects} st={launchSt} set={setLaunch} onLaunch={(h, c, a) => void launch(h, c, a)} inputRef={launchInput} />} />
           <div className="mid">
-            <Radar memories={memories} view={radar} setView={setRadar} big={big} onToggleBig={() => setBig((b) => !b)} selected={selected} detail={detail}
-              onSelect={(id) => { setSelected(id); setFocus("radar"); }} onOpen={(id) => openMemory(id)} />
-            <TerminalPanel tabs={tabs} active={activeTab} setActive={setActiveTab} onClose={closeTab} onExit={markExited} onNewShell={newShell} hidden={big} />
+            <Radar memories={memories} agents={agents} alerts={alerts} view={radar} setView={setRadar} big={big} onToggleBig={() => setBig((b) => !b)} selected={selected} detail={detail}
+              onSelect={(id) => { setSelected(id); setFocus("radar"); }} onOpen={(id) => openMemory(id)} onAgent={selectAgent} />
+            <TerminalPanel tabs={tabs} active={activeTab} setActive={setActiveTab} onClose={closeTab} onExit={markExited} onNewShell={newShell} hidden={big} sessionActs={sessionActs} />
           </div>
           <Timeline sessions={sessions} memories={memories} onMemory={(id) => openMemory(id)} focused={focus === "timeline"} />
         </div>
         {view === "inbox" && <Inbox active keysEnabled={modal === null} onEdit={editInbox} onOpenMemory={(id) => openMemory(id)} />}
         {view === "graph" && <Graph project={project} onOpenMemory={(id) => openMemory(id)} />}
+        {view === "lessons" && <Lessons acts={lessonActs} focusAlert={focusAlert} />}
         {view === "settings" && <Settings onShowKeys={() => setModal({ type: "sheet" })} />}
       </main>
+      </div>
 
       {inspector && detail && (
         <aside className="drawer" aria-label="Inspector">

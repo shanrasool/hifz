@@ -9,6 +9,7 @@ import { bunSpawn, type ProcHandle, type SpawnFn } from "./proc.ts";
 
 export const OPENCODE_READ_TOOLS = ["hifz_hifz_search", "hifz_hifz_get", "hifz_hifz_brief"];
 const LOCAL_PROVIDERS = new Set(["ollama", "lmstudio", "llama.cpp", "llamacpp", "local"]);
+export const COMPLETE_TIMEOUT_MS = 120_000;
 
 export function opencodeConfig(mcpCommand: string[] | null) {
   return {
@@ -104,15 +105,25 @@ export function opencodeEventMapper(sessionID: string, t0 = Date.now()) {
         case "session.error":
           done = true;
           return [{ type: "error", error: errText(p.error) }];
-        case "session.status":
+        case "session.status": {
+          const fatal = fatalRetry(ev, sessionID);
+          if (fatal) { done = true; return [{ type: "error", error: fatal }]; }
           if (p.status?.type === "busy") started = true;
           return p.status?.type === "idle" ? (started ? finish() : []) : p.status?.type === "retry" ? [{ type: "status", text: `retrying: ${clip(String(p.status.message), 120)}` }] : [];
+        }
         case "session.idle":
           return started ? finish() : [];
       }
       return [];
     },
   };
+}
+
+// A retry that carries an `action` (e.g. free_tier_limit: "subscribe to Go") needs a human; opencode would retry it forever.
+export function fatalRetry(ev: any, sessionID: string): string | null {
+  const p = ev?.properties ?? {};
+  if (ev?.type !== "session.status" || p.sessionID !== sessionID || p.status?.type !== "retry" || !p.status.action) return null;
+  return clip(`${p.status.action.title ?? p.status.action.reason ?? "opencode"}: ${p.status.message ?? ""}`, 300);
 }
 
 const errText = (e: any) => clip(String(e?.data?.message ?? e?.message ?? e?.name ?? JSON.stringify(e ?? "opencode error")), 500);
@@ -176,13 +187,26 @@ export class OpencodeBrain implements Brain {
     const sessionID = s.data.id;
     const onAbort = () => { c.session.abort({ sessionID }).catch(() => {}); };
     req.signal?.addEventListener("abort", onAbort);
+    // session.prompt blocks until the session goes idle, which never happens while opencode retries a quota error
+    let fatal = "";
+    const timer = setTimeout(() => { fatal ||= `opencode complete timed out after ${COMPLETE_TIMEOUT_MS / 1000}s`; onAbort(); }, COMPLETE_TIMEOUT_MS);
+    const events: any = await c.event.subscribe().catch(() => null);
+    (async () => {
+      for await (const ev of (events?.stream ?? []) as AsyncIterable<any>) {
+        const why = fatalRetry(ev, sessionID);
+        if (why) { fatal ||= why; onAbort(); break; }
+      }
+    })().catch(() => {});
     try {
       const r: any = await c.session.prompt({ sessionID, model: splitModel(req.model), system: [system, req.json ? JSON_ONLY : ""].filter(Boolean).join("\n") || undefined,
         tools: { ...DISABLED_TOOLS, ...Object.fromEntries(OPENCODE_READ_TOOLS.map((t) => [t, false])) }, parts: [{ type: "text", text: prompt }] });
+      if (fatal) throw new Error(fatal);
       if (r.error) throw new Error(`opencode prompt: ${JSON.stringify(r.error)}`);
       if (r.data?.info?.error) throw new Error(errText(r.data.info.error));
       return (r.data?.parts ?? []).filter((p: any) => p.type === "text" && !p.synthetic).map((p: any) => p.text).join("").trim();
     } finally {
+      clearTimeout(timer);
+      events?.stream?.return?.();
       req.signal?.removeEventListener("abort", onAbort);
       c.session.delete({ sessionID }).catch(() => {});
     }

@@ -91,6 +91,10 @@ test("complete: json mode retries without response_format; info lists /v1/models
   expect(f.reqs[0].body.response_format).toEqual({ type: "json_object" });
   expect(f.reqs[1].body.response_format).toBeUndefined();
   expect(f.reqs[1].body.messages[0].role).toBe("system");
+  expect(f.reqs[0].body.reasoning_effort).toBeUndefined(); // only sent to Ollama
+  const o = fakeFetch(() => Response.json({ choices: [{ message: { content: "{}" } }] }));
+  await new OpenAIBrain({ id: "ollama", kind: "openai-compatible" }, o.fn).complete({ model: "minicpm", json: true, messages: [{ role: "user", content: "hi" }] });
+  expect(o.reqs[0].body.reasoning_effort).toBe("none");
   const i = await b.info();
   expect(i).toEqual({ id: "minicpm", kind: "openai-compatible", label: "minicpm", available: true, models: [{ id: "minicpm5-2b", label: "minicpm5-2b", local: true, contextTokens: 32768 }] });
   const down = await new OpenAIBrain({ id: "d", kind: "openai-compatible" }, (async () => { throw new Error("ECONNREFUSED"); }) as any).info();

@@ -1,7 +1,7 @@
 import type {
-  AgentInfo, AskEvent, ChunkView, DelegationPolicy, GraphEdge, GraphNode, Health, HifzEvent, InboxItem, Kind, LaunchSpec, Memory,
+  AgentId, AgentInfo, Alert, AskEvent, ChunkView, DelegationPolicy, GraphEdge, GraphNode, Health, HifzEvent, InboxItem, Kind, LaunchSpec, Lesson, Memory,
   MemoryWithChain, ModelChoice, ModelsInfo, ModelTask, Project, Run, RunOutput, RunRequest, RunWithLaunch, SearchHit,
-  SessionSummary, Status, WriteInput, WriteResult,
+  SessionSummary, Status, TranscriptPage, WriteInput, WriteResult,
 } from "../types";
 import { daemonAsk, daemonHttp, daemonInfo, inTauri, type DaemonInfo } from "./tauri";
 import { createMockApi } from "./mock";
@@ -30,6 +30,15 @@ export interface Api {
   runOutput(id: string, since?: number): Promise<RunOutput>;
   /** Adapter-built argv/env for an interactive run (status starting|running). */
   runLaunch(id: string): Promise<LaunchSpec>;
+  /** Session log for the watch tab. No `since` = the tail only. */
+  transcript(agent: AgentId, id: string, o?: { since?: number; tail?: number; cwd?: string }): Promise<TranscriptPage>;
+  /** SIGTERM a live agent process the daemon identified (then SIGKILL after a grace period). */
+  stopAgent(agent: AgentId, pid: number): Promise<{ ok: boolean; pid: number; runId: string | null }>;
+  alerts(): Promise<Alert[]>;
+  dismissAlert(id: string): Promise<{ ok: boolean }>;
+  lessons(): Promise<Lesson[]>;
+  /** Re-read sessions that raised alerts (or one session) with the lesson-only capture prompt. */
+  reviewLessons(body?: { agent: AgentId; sessionId: string; cwd: string }): Promise<{ queued: number }>;
   models(): Promise<ModelsInfo>;
   setModel(task: ModelTask, choice: ModelChoice): Promise<ModelChoice>;
   ask(body: { q: string; project?: string; model?: ModelChoice }, onEvent: (e: AskEvent) => void, signal?: AbortSignal): Promise<void>;
@@ -83,6 +92,12 @@ function liveApi(info: DaemonInfo): Api {
     runAction: (id, action) => post(`/v1/runs/${enc(id)}/${action}`),
     runOutput: (id, since) => get(`/v1/runs/${enc(id)}/output${qs({ since })}`),
     runLaunch: (id) => get(`/v1/runs/${enc(id)}/launch`),
+    transcript: (agent, id, o = {}) => get(`/v1/sessions/${enc(agent)}/${enc(id)}/transcript${qs(o)}`),
+    stopAgent: (agent, pid) => post(`/v1/agents/${enc(agent)}/${pid}/stop`),
+    alerts: () => get("/v1/alerts"),
+    dismissAlert: (id) => post(`/v1/alerts/${enc(id)}/dismiss`),
+    lessons: () => get("/v1/lessons"),
+    reviewLessons: (body) => post("/v1/lessons/review", body ?? {}),
     models: () => get("/v1/models"),
     setModel: (task, choice) => call("PUT", `/v1/models/${task}`, choice),
     async ask(body, onEvent, signal) {

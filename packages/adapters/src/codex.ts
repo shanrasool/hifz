@@ -144,7 +144,7 @@ export function codexAdapter(o: AdapterOpts = {}): AgentAdapter {
         if (!lastPrompt && pl.type === "message" && pl.role === "user") { const t = textOf(pl.content); if (isRealPrompt(t)) lastPrompt = clip(cleanPrompt(t), 220); }
         if (!model && e.type === "turn_context") model = pl.model ?? "";
       }
-      return { sessionId: codexSessionId(file), ...(model ? { model } : {}), ...(lastPrompt ? { lastPrompt } : {}), ...(lastTool ? { lastTool, lastToolAt } : {}), memCalls };
+      return { sessionId: codexSessionId(file), transcriptPath: file, ...(model ? { model } : {}), ...(lastPrompt ? { lastPrompt } : {}), ...(lastTool ? { lastTool, lastToolAt } : {}), memCalls };
     },
     async sessions(opts) {
       const titles = threadNames(), limit = opts.limit ?? 50;

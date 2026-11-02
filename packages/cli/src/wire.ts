@@ -2,9 +2,9 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { createVault, migrateLegacy, openCore, type AgentAdapter, type HifzCore, type ModelChoice, type SessionEvent } from "@hifz/core";
-import { createBrains, createEmbedder, extractCandidates, isLocalURL } from "@hifz/brains";
-import type { BrainRegistry, CaptureJob } from "@hifz/daemon";
+import { createVault, migrateLegacy, openCore, type AgentAdapter, type HifzCore, type ModelChoice, type SessionEvent, type WriteResult } from "@hifz/core";
+import { createBrains, createEmbedder, extractCandidates, isAutoLesson, isLocalURL } from "@hifz/brains";
+import type { BrainRegistry, CaptureJob, CaptureResult } from "@hifz/daemon";
 import { factories, setFactories } from "./factories.ts";
 
 type Task = "search" | "capture" | "embed";
@@ -38,17 +38,21 @@ const eventLine = (e: SessionEvent) =>
   : `RESULT${e.isError ? " (error)" : ""}: ${e.text.slice(0, 400)}`;
 
 // Reads the part of a session's transcript not captured yet, asks the capture brain for candidates, files them in the inbox.
+// Lessons the user stated outright (confidence ≥ 0.9) are written straight away. mode "lessons" re-reads the recent
+// transcript (ignoring offsets) with the lesson-only prompt, for the self-improvement review.
 function captureWorker(d: { core: HifzCore; brains: BrainRegistry; adapters: AgentAdapter[] }) {
   const offsetsFile = join(d.core.config.home, "capture-offsets.json");
-  return async (job: CaptureJob) => {
-    if (!d.core.config.capture.enabled || process.env.HIFZ_BRAIN) return;
+  return async (job: CaptureJob): Promise<CaptureResult> => {
+    const written: WriteResult[] = [];
+    if (!d.core.config.capture.enabled || process.env.HIFZ_BRAIN) return {};
     const adapter = d.adapters.find((a) => a.id === job.agent);
     if (!adapter) throw new Error(`no adapter for ${job.agent}`);
     const session = (await adapter.sessions({ cwd: job.cwd, limit: 50 })).find((s) => s.id === job.sessionId);
     if (!session) throw new Error(`session ${job.sessionId} not found for ${job.agent}`);
     const offsets: Record<string, number> = existsSync(offsetsFile) ? JSON.parse(readFileSync(offsetsFile, "utf8")) : {};
     const key = `${job.agent}:${job.sessionId}`;
-    const { events, nextByte } = await adapter.transcript(session, { fromByte: offsets[key] ?? 0 });
+    const lessons = job.mode === "lessons";
+    const { events, nextByte } = await adapter.transcript(session, { fromByte: lessons ? 0 : offsets[key] ?? 0 });
     const transcript = events.map(eventLine).join("\n");
     if (transcript.length >= d.core.config.capture.minChars) {
       const choice = d.brains.choice("capture");
@@ -58,11 +62,22 @@ function captureWorker(d: { core: HifzCore; brains: BrainRegistry; adapters: Age
       const local = provider?.kind === "openai-compatible" && isLocalURL(provider.baseURL ?? "");
       const scope = d.core.scopeOf(job.cwd);
       const existing = d.core.listMemories({ project: scope.project || undefined, limit: 80 });
-      const found = await extractCandidates(brain, choice.model, { transcript, existing, scope, local });
-      if (found.length) d.core.inbox.add(found.map((c) => ({ ...c, session: { agent: job.agent, id: job.sessionId, cwd: job.cwd } })));
+      const found = await extractCandidates(brain, choice.model, { transcript, existing, scope, local, mode: lessons ? "lessons" : "capture" });
+      const session = { agent: job.agent, id: job.sessionId, cwd: job.cwd };
+      const review = found.filter((c) => {
+        if (!isAutoLesson(c)) return true;
+        try {
+          written.push(d.core.write({ ...c.candidate, source: { agent: "capture", via: "inbox", session: job.sessionId } }, scope));
+          return false;
+        } catch { return true; } // refused (secret, bad input): let the user decide in the inbox
+      });
+      if (review.length) d.core.inbox.add(review.map((c) => ({ ...c, session })));
     }
-    offsets[key] = nextByte;
-    writeFileSync(offsetsFile, JSON.stringify(offsets));
+    if (!lessons) {
+      offsets[key] = nextByte;
+      writeFileSync(offsetsFile, JSON.stringify(offsets));
+    }
+    return { written };
   };
 }
 

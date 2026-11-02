@@ -4,11 +4,13 @@ import { join } from "path";
 import { randomBytes, timingSafeEqual } from "crypto";
 import type { Server, ServerWebSocket } from "bun";
 import { HifzError } from "@hifz/core";
-import type { AskEvent, HifzConfig, HifzEvent, Kind, ModelChoice, RunStatus, Scope, SearchOpts, Status, WriteInput } from "@hifz/core";
+import { LESSON_TAG } from "@hifz/core";
+import type { AskEvent, HifzConfig, HifzEvent, Kind, ModelChoice, RunStatus, Scope, SearchOpts, SessionSummary, Status, WriteInput } from "@hifz/core";
 import { StateDb } from "./state.ts";
 import { RunManager } from "./runs.ts";
 import { AgentWatcher, SessionCache } from "./agents.ts";
 import { CaptureQueue } from "./capture.ts";
+import { SessionMonitor } from "./monitor.ts";
 import { lsofCwds } from "./procs.ts";
 import { MODEL_TASKS, VERSION, type DaemonHandle, type DaemonInfo, type DaemonOptions, type ModelTask } from "./types.ts";
 
@@ -51,12 +53,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
 
   const adapters = new Map(opts.adapters.map((a) => [a.id as string, a]));
   const runs = new RunManager({ home, config: () => core.config, state, adapters, scopeOf, emit });
-  const watcher = new AgentWatcher({
+  const monitor = new SessionMonitor({ core, adapters, emit, sessionInfo: (agent, id) => state.session(agent, id) });
+  const watcher = new AgentWatcher({ enrich: (agents) => monitor.apply(agents),
     adapters: opts.adapters, scanProcesses: opts.scanProcesses, scopeOf, resolveCwds: lsofCwds,
     runningRuns: () => runs.list("running"), onProcs: (pids) => runs.reapInteractive(pids), wiringTtlMs: opts.wiringTtlMs ?? 60_000,
   });
   const sessions = new SessionCache(opts.adapters, state);
-  const capture = opts.capture ? new CaptureQueue(opts.capture, core.inbox, (items) => emit({ type: "inbox.added", items })) : null;
+  const capture = opts.capture ? new CaptureQueue(opts.capture, core.inbox, (items) => emit({ type: "inbox.added", items }),
+    (res) => { emit({ type: "memory.written", memory: res.memory, superseded: res.superseded }); scheduleEmbed(); }) : null;
 
   // delegation edits from the app persist in $HIFZ_HOME/delegation.json over config.toml
   const delegationPath = join(home, "delegation.json");
@@ -97,7 +101,37 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     })();
   };
 
-  const pollAgents = async (force = false) => { if (await watcher.poll(force)) emit({ type: "agent.updated", agents: watcher.agents }); };
+  const pollAgents = async (force = false) => {
+    const changed = await watcher.poll(force);
+    const observed = await monitor.observe(watcher.agents).catch(() => false);
+    if (changed || observed) emit({ type: "agent.updated", agents: watcher.agents });
+  };
+  const liveOf = (agent: string, pid: number) => watcher.agents.find((a) => a.id === agent)?.live.find((l) => l.pid === pid);
+  const kill = opts.killProcess ?? ((pid: number, sig: NodeJS.Signals) => process.kill(pid, sig));
+
+  // transcript of any session (live or past) for the app's session view; no `since` = the tail only
+  const transcript = async (agent: string, id: string, q: URLSearchParams) => {
+    const adapter = adapters.get(agent);
+    if (!adapter) throw new HifzError("bad_input", `unknown agent '${agent}'`);
+    const live = watcher.agents.find((a) => a.id === agent)?.live.find((l) => l.sessionId === id);
+    const cached = state.session(agent, id);
+    const cwd = live?.cwd ?? cached?.cwd ?? q.get("cwd") ?? "";
+    const path = live?.transcriptPath ?? cached?.transcriptPath;
+    const s = { ...(cached ?? { agent, id, cwd, scope: scopeOf(cwd), started: "", turns: 0, toolCalls: 0, memReads: 0, memWrites: [] }),
+      ...(path ? { transcriptPath: path } : {}) } as SessionSummary;
+    const since = num(q.get("since"));
+    const tail = Math.max(1, Math.min(num(q.get("tail")) ?? 200, 2000));
+    let from = since ?? 0;
+    if (since === undefined && path?.endsWith(".jsonl")) { try { from = Math.max(0, Bun.file(path).size - (1 << 20)); } catch {} }
+    const r = await adapter.transcript(s, { fromByte: from });
+    return { events: since === undefined ? r.events.slice(-tail) : r.events, next: r.nextByte, title: live?.title ?? cached?.title ?? "",
+      live: live ? { pid: live.pid, state: live.state ?? null, runId: live.runId ?? null } : null };
+  };
+
+  const lessons = () => core.listMemories({ kind: "feedback", status: "active", limit: 100_000 })
+    .filter((m) => m.tags.includes(LESSON_TAG))
+    .map((m) => ({ ...m, hits: monitor.lessonHits(m.id) }))
+    .sort((a, b) => b.updated.localeCompare(a.updated));
 
   const memoryCounts = () => {
     let docs = 0, chunks = 0;
@@ -221,6 +255,30 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     ["GET", "/v1/agents", async ({ q }) => {
       if (q.get("refresh") === "1" || !watcher.agents.length) await pollAgents(q.get("refresh") === "1");
       return watcher.agents;
+    }],
+    ["GET", "/v1/sessions/:agent/:id/transcript", ({ p, q }) => transcript(p.agent, p.id, q)],
+    ["POST", "/v1/agents/:agent/:pid/stop", async ({ p }) => {
+      const pid = Number(p.pid);
+      const l = Number.isInteger(pid) ? liveOf(p.agent, pid) : undefined;
+      // only processes the watcher identified as agents, never an arbitrary pid
+      if (!l) throw new HifzError("not_found", `no live ${p.agent} process ${p.pid}`);
+      if (l.runId) await runs.stop(l.runId).catch(() => {});
+      try { kill(pid, "SIGTERM"); } catch (e: any) { if (e?.code !== "ESRCH") throw new HifzError("denied", `can't stop pid ${pid}: ${e?.message ?? e}`); }
+      setTimeout(() => { try { if (pidAlive(pid)) kill(pid, "SIGKILL"); } catch {} pollAgents(true).catch(() => {}); }, opts.killGraceMs ?? 5000);
+      return { ok: true, pid, signal: "SIGTERM", runId: l.runId ?? null };
+    }],
+    ["GET", "/v1/alerts", () => monitor.alerts],
+    ["POST", "/v1/alerts/:id/dismiss", ({ p }) => ({ ok: monitor.dismiss(p.id) })],
+    ["GET", "/v1/lessons", () => lessons()],
+    ["POST", "/v1/lessons/review", async ({ body }) => {
+      // re-read sessions that raised alerts (or the given one) with the lesson-focused capture prompt
+      const b = (await body()) ?? {};
+      if (!capture || core.config.capture?.enabled === false) return { queued: 0 };
+      const jobs = b.agent && b.sessionId ? [{ agent: String(b.agent), sessionId: String(b.sessionId), cwd: String(b.cwd ?? "") }]
+        : [...new Map(monitor.history.map((a) => [`${a.agent}:${a.sessionId}`, { agent: a.agent, sessionId: a.sessionId, cwd: a.cwd }])).values()].slice(-10);
+      let queued = 0;
+      for (const j of jobs) if (j.cwd && capture.push({ ...j, mode: "lessons" })) queued++;
+      return { queued };
     }],
     ["GET", "/v1/sessions", async ({ q }) => {
       if (q.get("refresh") === "1" || !sessions.lastRefresh) await sessions.refresh();

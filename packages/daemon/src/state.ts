@@ -32,6 +32,10 @@ export class StateDb {
     const ins = this.db.prepare("INSERT OR REPLACE INTO sessions(agent,id,project,started,json) VALUES(?,?,?,?,?)");
     this.db.transaction(() => { for (const s of list) ins.run(s.agent, s.id, s.scope?.project ?? "", s.started ?? "", JSON.stringify(s)); })();
   }
+  session(agent: string, id: string): SessionSummary | null {
+    const r = this.db.query("SELECT json FROM sessions WHERE agent=? AND id=?").get(agent, id) as { json: string } | null;
+    return r ? JSON.parse(r.json) : null;
+  }
   sessions(f: { project?: string; agent?: string; since?: string; limit?: number }): SessionSummary[] {
     const where: string[] = [], args: (string | number)[] = [];
     if (f.project) { where.push("project=?"); args.push(f.project); }

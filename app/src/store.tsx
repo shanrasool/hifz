@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api } from "./api/client";
-import type { AgentInfo, Health, HifzEvent, InboxItem, Memory, Project, RunWithLaunch, SessionSummary } from "./types";
+import type { AgentInfo, Alert, Health, HifzEvent, InboxItem, Memory, Project, RunWithLaunch, SessionSummary } from "./types";
 
 export interface Toast { id: number; text: string; err?: boolean }
 
@@ -14,6 +14,7 @@ export interface Store {
   runs: RunWithLaunch[];
   sessions: SessionSummary[];
   inbox: InboxItem[];
+  alerts: Alert[]; // self-improvement: stuck / looping / corrected live agents
   cpu: Record<number, number[]>; // pid → recent cpu samples (sparkline)
   index: { phase: string; done: number; total: number } | null;
   toasts: Toast[];
@@ -41,6 +42,7 @@ export function StoreProvider({ api, children }: { api: Api; children: ReactNode
   const [runs, setRuns] = useState<RunWithLaunch[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
   const [cpu, setCpu] = useState<Record<number, number[]>>({});
   const [index, setIndex] = useState<Store["index"]>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -77,6 +79,7 @@ export function StoreProvider({ api, children }: { api: Api; children: ReactNode
       api.runs().then(setRuns),
       loadSessions(),
       api.inbox().then(setInbox),
+      api.alerts().then(setAlerts, () => setAlerts([])), // older daemons have no monitor: no alerts, no error
     ]);
     const bad = results.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
     if (bad) fail(bad.reason);
@@ -114,6 +117,12 @@ export function StoreProvider({ api, children }: { api: Api; children: ReactNode
         case "inbox.resolved":
           setInbox((xs) => xs.filter((x) => x.id !== e.id));
           break;
+        case "alert.raised":
+          setAlerts((xs) => [e.alert, ...xs.filter((x) => x.id !== e.alert.id)]);
+          break;
+        case "alert.cleared":
+          setAlerts((xs) => xs.filter((x) => x.id !== e.id));
+          break;
       }
     };
     const unsub = api.subscribe(onEvent, setConnected);
@@ -133,8 +142,8 @@ export function StoreProvider({ api, children }: { api: Api; children: ReactNode
   }, []);
 
   const value = useMemo<Store>(
-    () => ({ api, connected, health, memories, projects, agents, runs, sessions, inbox, cpu, index, toasts, refresh, toast, fail, onRunOutput }),
-    [api, connected, health, memories, projects, agents, runs, sessions, inbox, cpu, index, toasts, refresh, toast, fail, onRunOutput],
+    () => ({ api, connected, health, memories, projects, agents, runs, sessions, inbox, alerts, cpu, index, toasts, refresh, toast, fail, onRunOutput }),
+    [api, connected, health, memories, projects, agents, runs, sessions, inbox, alerts, cpu, index, toasts, refresh, toast, fail, onRunOutput],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

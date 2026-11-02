@@ -57,6 +57,15 @@ describe("claude", () => {
     expect(li).toMatchObject({ sessionId: "11111111-1111-4111-8111-111111111111", model: "claude-test-1", lastPrompt: "next question", memCalls: 2 });
     expect(li.lastTool).toBe("mcp__hifz__hifz_write: Blue widget chosen: cheaper.");
     expect(li.lastToolAt).toBe("2026-10-20T10:00:06.000Z");
+    expect(li.title).toBe("Blue widget rationale");
+    expect(li.transcriptPath).toEndWith("11111111-1111-4111-8111-111111111111.jsonl");
+  });
+  test("liveInfo never pairs a session id with another session's transcript", async () => {
+    // pid file names a session that has no transcript yet: fall back to the newest file AND its id (resume would fail otherwise)
+    writeFileSync(join(home, ".claude/sessions/5151.json"), JSON.stringify({ pid: 5151, sessionId: "99999999-9999-4999-8999-999999999999", cwd: CWD }));
+    const li = await ads.claude.liveInfo(proc("claude", 5151), CWD);
+    expect(li.sessionId).toBe("11111111-1111-4111-8111-111111111111");
+    expect(li.transcriptPath).toEndWith(`${li.sessionId}.jsonl`);
   });
 });
 

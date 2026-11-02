@@ -4,11 +4,15 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { inTauri, onPty, popoutGhostty, ptyResize, ptyWrite } from "../api/tauri";
 import { useStore } from "../store";
+import { agentHue } from "../ui";
+import { SessionView, type SessionActs, type WatchTarget } from "./SessionView";
 
 export interface TermTab {
   key: string;
   title: string;
-  kind: "pty" | "log" | "demo"; // pty = real PTY · log = headless run output · demo = mock transcript (no Tauri)
+  kind: "pty" | "log" | "demo" | "session"; // pty = real PTY · log = headless run output · demo = mock (no Tauri) · session = live transcript of any agent
+  agent?: string; // for the tab's colour mark
+  session?: WatchTarget;
   ptyId?: string;
   runId?: string;
   launch?: { cmd: string; args: string[]; cwd?: string };
@@ -105,8 +109,8 @@ function XtermView({ tab, active, onExit }: { tab: TermTab; active: boolean; onE
   return <div className="term-view" ref={host} style={{ display: active ? "block" : "none" }} />;
 }
 
-export function TerminalPanel({ tabs, active, setActive, onClose, onExit, onNewShell, hidden }: {
-  tabs: TermTab[]; active: string | null; setActive: (k: string) => void; onClose: (k: string) => void; onExit: (k: string) => void; onNewShell: () => void; hidden?: boolean;
+export function TerminalPanel({ tabs, active, setActive, onClose, onExit, onNewShell, hidden, sessionActs }: {
+  tabs: TermTab[]; active: string | null; setActive: (k: string) => void; onClose: (k: string) => void; onExit: (k: string) => void; onNewShell: () => void; hidden?: boolean; sessionActs: SessionActs;
 }) {
   const { fail } = useStore();
   const cur = tabs.find((t) => t.key === active);
@@ -115,6 +119,8 @@ export function TerminalPanel({ tabs, active, setActive, onClose, onExit, onNewS
       <div className="tabs" role="tablist">
         {tabs.map((t, i) => (
           <button key={t.key} role="tab" className="tab" aria-selected={t.key === active} onClick={() => setActive(t.key)} title={`⌘${i + 1}`}>
+            {t.agent && <span className="tab-mark" style={{ background: agentHue(t.agent) }} />}
+            {t.kind === "session" && <span className="dim">◉</span>}
             <span style={t.exited ? { opacity: 0.55 } : undefined}>{t.title}</span>
             <span className="x" role="button" aria-label="Close tab" onClick={(e) => { e.stopPropagation(); onClose(t.key); }}>×</span>
           </button>
@@ -127,11 +133,13 @@ export function TerminalPanel({ tabs, active, setActive, onClose, onExit, onNewS
         <span className="tab" style={{ cursor: "default" }}>⌘T new · ⌘W close · ⌘1-9 tab</span>
       </div>
       <div className="term-host">
-        {tabs.map((t) => <XtermView key={t.key} tab={t} active={t.key === active} onExit={onExit} />)}
+        {tabs.map((t) => t.kind === "session" && t.session
+          ? <SessionView key={t.key} target={t.session} active={t.key === active} acts={sessionActs} />
+          : <XtermView key={t.key} tab={t} active={t.key === active} onExit={onExit} />)}
         {tabs.length === 0 && (
           <div className="term-empty">
             <span>no terminals</span>
-            <span className="dim">L launch an agent · ⌘T new shell · A attach to selected agent</span>
+            <span className="dim">L launch an agent · ⌘T new shell · A watch the selected agent</span>
             <button className="btn" onClick={onNewShell}>New shell</button>
           </div>
         )}

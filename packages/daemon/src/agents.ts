@@ -13,6 +13,7 @@ export interface AgentDeps {
   onProcs?: (pids: Set<number>) => void;
   resolveCwds: (pids: number[]) => Map<number, string>; // for matched procs the scanner gave no cwd
   wiringTtlMs: number;
+  enrich?: (agents: AgentInfo[]) => void; // sync, before the scan is published (session monitor state)
 }
 
 export class AgentWatcher {
@@ -65,10 +66,11 @@ export class AgentWatcher {
       return { id: a.id, label: a.label, installed: m.installed, ...(m.bin ? { bin: m.bin } : {}), ...(m.version ? { version: m.version } : {}),
         wiring: m.wiring, live, permissionModes: a.permissionModes };
     }));
-    this.agents = agents;
     const sig = JSON.stringify(agents, (k, v) => (VOLATILE.has(k) ? undefined : v));
     const changed = sig !== this.sig;
     this.sig = sig;
+    this.d.enrich?.(agents);
+    this.agents = agents;
     return changed;
   }
 }

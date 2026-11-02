@@ -140,6 +140,19 @@ describe("close / edit / list / brief / graph", () => {
     expect(core.brief({ project: "", area: "" })).toBe("HIFZ (no project) — search before reading md: hifz_search; log via hifz_write.\nprefs: terse replies");
   });
 
+  test("brief: lessons from this project and global, not other projects", () => {
+    const own = core.write({ kind: "feedback", body: "run bun test before claiming done", tags: ["lesson"], project: "ghost" }, here).id;
+    core.write({ kind: "feedback", body: "never force push main", tags: "lesson", project: "*" });
+    core.write({ kind: "feedback", body: "other project lesson", tags: ["lesson"], project: "other" });
+    core.write({ kind: "feedback", body: "untagged feedback stays out", project: "ghost" }, here);
+    const b = core.brief(here);
+    expect(b).toContain(`lessons (mistakes not to repeat):\n- ${own} run bun test`);
+    expect(b).toContain("never force push main");
+    expect(b).not.toContain("other project lesson");
+    expect(b).not.toContain("untagged feedback stays out");
+    expect(b).not.toMatch(/prefs:.*never force push/); // lessons are not repeated in prefs
+  });
+
   test("graph: links, supersedes, same-key", () => {
     const a = core.write({ kind: "decision", key: "perps", body: "v1" }, here).id;
     const b = core.write({ kind: "decision", key: "perps", body: "v2", links: [a, "file:docs/adr.md", "commit:99c19a2abcdef", "url:https://x", "session:claude:abc"] }, here).id;

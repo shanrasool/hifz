@@ -45,6 +45,7 @@ daemon.json        {port, pid, token} written by the running daemon
 - **Ask** (`hifz_ask` / app ⌘K): a brain runs an agent loop with tools `search`, `get`, `list`, `brief` against the core and streams an answer with `[m123]` / `[c456]` citations.
 - **Write**: validate → secret check → resolve project/area from scope → if `key` matches an active memory in that project, mark old one superseded → write md file → git commit → update index → emit `memory.written`.
 - **Capture**: on session end (Claude Stop hook, opencode `session.idle` plugin event, Codex/Gemini via transcript watcher) the daemon reads the new transcript slice, a brain extracts candidate memories, they land in `inbox/`. User keeps/edits/drops in the app.
+- **Self-improve**: the daemon's session monitor tails every live transcript, derives each agent's state (working / waiting / idle / stuck) and raises alerts for error loops, repeated calls and user corrections, each with matching past lessons. It only suggests; the user hands a fix to the agent from the app. Lessons (`feedback` tagged `lesson`) come from capture (explicit corrections auto-saved, the rest via inbox) and reach every agent through `hifz_brief`. See docs/api.md#self-improvement.
 - **Delegate** (`agent_run`): any agent asks the daemon to run another agent (headless or in an app terminal) with a permission mode. Modes that skip permissions need approval in the app. Depth ≤ 2, tracked via `HIFZ_RUN_PARENT` env.
 
 ## Compatibility with the legacy `mem`

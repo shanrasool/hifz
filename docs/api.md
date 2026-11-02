@@ -26,8 +26,10 @@ Every request needs header `x-hifz-token: <token>` and Host `127.0.0.1:<port>` o
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | /v1/agents | | `AgentInfo[]` (installed adapters + live processes) |
+| GET | /v1/agents | | `AgentInfo[]` (installed adapters + live processes; live sessions carry `title`, `state` working·waiting·idle·stuck, `activity` and open `alerts` from the session monitor) |
+| POST | /v1/agents/:agent/:pid/stop | | `{ok, pid, signal, runId}` — SIGTERM, SIGKILL after 5s. Only pids the watcher matched as that agent (404 otherwise); a hifz run is marked stopped too |
 | GET | /v1/sessions | `project?, agent?, since?, limit?` | `SessionSummary[]` (timeline) |
+| GET | /v1/sessions/:agent/:id/transcript | `since?` (cursor from `next`), `tail?` (default 200, used when `since` is absent), `cwd?` | `{events: SessionEvent[], next, title, live: {pid, state, runId} \| null}` — the app's read-only session view |
 | POST | /v1/runs | `RunRequest` | `Run` (status `pending_approval` or `running`) |
 | GET | /v1/runs | `status?` | `Run[]` |
 | GET | /v1/runs/:id | | `Run` |
@@ -50,11 +52,28 @@ Every request needs header `x-hifz-token: <token>` and Host `127.0.0.1:<port>` o
 | POST | /v1/inbox/:id/reject | | `{ok}` |
 | POST | /v1/capture | `{agent, sessionId, transcriptPath?, cwd}` | `{queued}` (called by hooks) |
 
+## Self-improvement
+
+The daemon's session monitor tails every live agent transcript (incrementally, newest 512 KB on first sight) and raises alerts — detect and suggest only, nothing is sent to an agent:
+
+- `error-loop` (warn): 3+ tool calls failing in a row; clears on the next success.
+- `repeat` (warn): the same tool call 4+ times among the last 12 (mem/todo tools ignored).
+- `correction` (info): the latest user message pushes back on the agent ("no, …", "don't …", "why did you …").
+
+Each alert carries up to 3 matching lessons (`feedback` memories, `REJECTED:` decisions) found by keyword search. Lessons are `feedback` memories tagged `lesson`; `hifz_brief` lists the 5 newest for the project + global under `lessons (mistakes not to repeat)`. Capture extracts lessons too: confidence ≥ 0.9 (explicit user correction) is written directly, the rest go to the inbox.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | /v1/alerts | | `Alert[]` (open, newest first) |
+| POST | /v1/alerts/:id/dismiss | | `{ok}` — stays dismissed until its detail changes |
+| GET | /v1/lessons | | `(Memory & {hits})[]` — hits = times suggested for a live problem since daemon start |
+| POST | /v1/lessons/review | `{agent, sessionId, cwd}?` | `{queued}` — re-reads that session (or the last 10 that raised alerts) with the lesson-only capture prompt; results follow the capture rules above |
+
 ## Events
 
 With `models.embed` set, the daemon embeds new memories and chunks in the background (at start, after writes and reindexes) and reports `index.progress` with `phase:"embed"`.
 
-`GET /v1/events` upgrades to WebSocket (token via `?token=`). Server pushes `HifzEvent` JSON: `memory.written`, `memory.closed`, `index.progress`, `agent.updated`, `run.created`, `run.updated`, `run.output`, `inbox.added`, `inbox.resolved`.
+`GET /v1/events` upgrades to WebSocket (token via `?token=`). Server pushes `HifzEvent` JSON: `memory.written`, `memory.closed`, `index.progress`, `agent.updated`, `run.created`, `run.updated`, `run.output`, `inbox.added`, `inbox.resolved`, `alert.raised`, `alert.cleared`.
 
 Types for every name above live in `packages/core/src/types.ts`.
 

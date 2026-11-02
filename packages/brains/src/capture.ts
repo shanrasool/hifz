@@ -43,6 +43,7 @@ Capture exactly these, nothing else:
 - todo: work found but not done. A todo that this session FINISHED and that matches an existing memory: kind "todo", same key, body starting "DONE:", supersedes = that id.
 - preference: how the user wants agents to work (style, tools, process). project "*" unless clearly project-specific.
 - feedback: a user correction of agent behaviour ("don't do X, do Y"). project "*" unless clearly project-specific.
+- lesson (kind "feedback", tags MUST include "lesson"): a mistake an agent made in this session and how it was fixed — the user corrected it, or a command/approach failed repeatedly before something else worked. Body: "When <situation>, <do this> — not <what went wrong>, because <why>." project = current project ("") unless it applies to every project ("*").
 - fact / reference: only stable, non-obvious facts or pointers (paths, URLs, commands) that are hard to rediscover.
 
 Never capture: secrets, keys, tokens, passwords, private data; transient debugging chatter; things obvious from the code or git log; anything already stated by an existing memory (unless it changed: then reuse its key and set supersedes to its id).
@@ -70,12 +71,21 @@ function existingBlock(existing: Memory[], scope: Scope): string {
   return rel.length ? rel.map((m) => `${m.id} [${m.kind}${m.key ? " " + m.key : ""}] (${m.project}${m.area ? "/" + m.area : ""}) ${clip(oneLine(m.body), 160)}`).join("\n") : "(none)";
 }
 
-export function buildCapturePrompt(input: { transcript: string; existing: Memory[]; scope: Scope; local: boolean }) {
+// self-improvement review: same output contract, lessons only
+export const LESSON_SYSTEM = `You review a coding-session transcript to find the agent's mistakes so future agents never repeat them. Look for: the user correcting or pushing back on the agent; tool calls or commands failing repeatedly before a different approach worked; wrong assumptions about the codebase, tools or environment; work that had to be undone or redone.
+
+For each real, reusable mistake output one candidate with kind "feedback", tags ["lesson"], body "When <situation>, <do this> — not <what went wrong>, because <why>." (1-2 terse sentences, standalone, agent-neutral). project "" for the current project, "*" if it applies everywhere. key: stable kebab-case slug of the topic, reuse an existing key if the same lesson already exists (then set supersedes to its id). Skip one-off typos, flaky network errors, and anything an existing memory already says. Most sessions yield 0-2 lessons; none is normal.
+
+Output JSON only:
+{"candidates":[{"kind":"feedback","key":"…","body":"…","area":"","project":"","tags":["lesson"],"supersedes":null,"rationale":"what went wrong","confidence":0.0-1.0,"evidence":"short verbatim transcript excerpt"}]}
+confidence: 0.9+ the user explicitly corrected the agent, 0.6-0.8 clear self-corrected failure, below 0.5 skip it.`;
+
+export function buildCapturePrompt(input: { transcript: string; existing: Memory[]; scope: Scope; local: boolean; mode?: "capture" | "lessons" }) {
   let t = input.local ? input.transcript : redact(input.transcript);
   if (t.length > MAX_TRANSCRIPT) t = "…(earlier transcript cut)…\n" + t.slice(-MAX_TRANSCRIPT);
   const existing = input.local ? existingBlock(input.existing, input.scope) : redact(existingBlock(input.existing, input.scope));
   return [
-    { role: "system" as const, content: CAPTURE_SYSTEM },
+    { role: "system" as const, content: input.mode === "lessons" ? LESSON_SYSTEM : CAPTURE_SYSTEM },
     { role: "user" as const, content: `Current project: ${input.scope.project || "(none)"}; area: ${input.scope.area || "(none)"}.\n\nExisting active memories:\n${existing}\n\nTranscript:\n<<<\n${t}\n>>>\n\nReturn the JSON.` },
   ];
 }
@@ -96,13 +106,14 @@ export function parseCandidates(raw: string, input: { existing: Memory[]; scope:
     const confidence = Math.max(0, Math.min(1, Number.isFinite(Number(c.confidence)) ? Number(c.confidence) : 0.5));
     if (confidence < MIN_CONFIDENCE) continue;
     const area = typeof c.area === "string" && c.area.trim() ? c.area.trim() : input.scope.area;
+    const tags = (Array.isArray(c.tags) ? c.tags : typeof c.tags === "string" ? c.tags.split(",") : []).map((t: unknown) => slug(String(t))).filter(Boolean).slice(0, 6);
+    const lesson = kind === "feedback" && tags.includes("lesson"); // lessons default to the current project, plain feedback to global
     const rawProject = typeof c.project === "string" ? c.project.trim() : "";
     const project = rawProject === GLOBAL_PROJECT || rawProject === "_global" ? GLOBAL_PROJECT
       : rawProject && rawProject !== input.scope.project ? rawProject
-      : (kind === "preference" || kind === "feedback") && !rawProject ? GLOBAL_PROJECT : input.scope.project;
+      : (kind === "preference" || (kind === "feedback" && !lesson)) && !rawProject ? GLOBAL_PROJECT : input.scope.project || GLOBAL_PROJECT;
     let key = slug(typeof c.key === "string" ? c.key : "");
     if (kind === "status") key = key.startsWith("status") ? key : area ? `status-${slug(area)}` : "status";
-    const tags = (Array.isArray(c.tags) ? c.tags : typeof c.tags === "string" ? c.tags.split(",") : []).map((t: unknown) => slug(String(t))).filter(Boolean).slice(0, 6);
 
     const sameProject = active.filter((m) => m.project === project);
     const byId = typeof c.supersedes === "string" ? active.find((m) => m.id === c.supersedes.trim()) : undefined;
@@ -126,7 +137,12 @@ export function parseCandidates(raw: string, input: { existing: Memory[]; scope:
   return out.sort((a, b) => b.confidence - a.confidence).slice(0, MAX_CANDIDATES);
 }
 
-export async function extractCandidates(brain: Brain, model: string, input: { transcript: string; existing: Memory[]; scope: Scope; local: boolean }): Promise<Candidate[]> {
+export const AUTO_LESSON_CONFIDENCE = 0.9;
+/** Lessons the user stated outright are saved without review; everything else goes to the inbox. */
+export const isAutoLesson = (c: Candidate) =>
+  c.candidate.kind === "feedback" && c.confidence >= AUTO_LESSON_CONFIDENCE && (Array.isArray(c.candidate.tags) ? c.candidate.tags : []).includes("lesson");
+
+export async function extractCandidates(brain: Brain, model: string, input: { transcript: string; existing: Memory[]; scope: Scope; local: boolean; mode?: "capture" | "lessons" }): Promise<Candidate[]> {
   if (!input.transcript.trim()) return [];
   const messages = buildCapturePrompt(input);
   let raw = await brain.complete({ model, messages, json: true, maxTokens: 2000 });

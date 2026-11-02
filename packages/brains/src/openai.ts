@@ -120,7 +120,9 @@ export class OpenAIBrain implements Brain {
 
   async complete(req: { model: string; messages: ChatMessage[]; json?: boolean; maxTokens?: number; signal?: AbortSignal }): Promise<string> {
     const messages = req.json ? withJsonHint(req.messages) : req.messages;
-    const body: Record<string, unknown> = { model: req.model, messages, stream: false, temperature: 0.2, ...(req.maxTokens ? { max_tokens: req.maxTokens } : {}) };
+    // Ollama: thinking models (MiniCPM5, qwen3) otherwise spend the whole max_tokens budget reasoning and return no content.
+    const body: Record<string, unknown> = { model: req.model, messages, stream: false, temperature: 0.2, ...(req.maxTokens ? { max_tokens: req.maxTokens } : {}),
+      ...(isOllama(this.p) ? { reasoning_effort: "none" } : {}) };
     let r = await this.post(req.json ? { ...body, response_format: { type: "json_object" } } : body, req.signal);
     if (!r.ok && req.json && r.status < 500) r = await this.post(body, req.signal); // server without response_format
     if (!r.ok) throw new Error(`${this.id} chat ${r.status}: ${clip(await r.text(), 300)}`);

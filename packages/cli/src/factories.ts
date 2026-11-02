@@ -3,7 +3,8 @@
 import { join } from "path";
 import { HifzError } from "@hifz/core";
 import type { AgentAdapter, Embedder, HifzCore, ProcInfo } from "@hifz/core";
-import { psScan, type BrainRegistry, type CaptureJob } from "@hifz/daemon";
+import { psScan, type BrainRegistry, type CaptureJob, type CaptureResult } from "@hifz/daemon";
+type CaptureFn = (job: CaptureJob) => Promise<void | CaptureResult>;
 
 export interface Factories {
   openCore(home: string): HifzCore | Promise<HifzCore>;
@@ -11,7 +12,7 @@ export interface Factories {
   brains(core: HifzCore): BrainRegistry | Promise<BrainRegistry>;
   // auto-capture worker for the daemon; undefined = capture disabled
   capture(d: { core: HifzCore; brains: BrainRegistry; adapters: AgentAdapter[] }):
-    ((job: CaptureJob) => Promise<void>) | undefined | Promise<((job: CaptureJob) => Promise<void>) | undefined>;
+    CaptureFn | undefined | Promise<CaptureFn | undefined>;
   // embedder for hybrid search (models.embed); null = keyword-only
   embedder(core: HifzCore): Embedder | null;
   scanProcesses(): ProcInfo[];

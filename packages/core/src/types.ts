@@ -198,7 +198,36 @@ export interface LiveSession {
   rss: number;
   startedAgo: string;
   runId?: string; // set when hifz launched it
+  // filled by the daemon's session monitor (live transcript tail), absent when the agent has no readable transcript
+  title?: string; // session title (ai-title / first prompt)
+  transcriptPath?: string;
+  state?: LiveState;
+  activity?: ActivityItem[]; // newest last, at most 8
+  alerts?: string[]; // ids of open alerts for this session
 }
+
+export type LiveState = "working" | "waiting" | "idle" | "stuck";
+export interface ActivityItem { t: string; kind: "user" | "assistant" | "tool" | "error"; text: string }
+
+// ---------- self-improvement ----------
+export type AlertType = "error-loop" | "repeat" | "correction";
+export interface Alert {
+  id: string; // `${agent}:${sessionId}:${type}`
+  agent: AgentId;
+  pid: number;
+  sessionId: string;
+  cwd: string;
+  project: string;
+  type: AlertType;
+  severity: "warn" | "info";
+  summary: string; // one line for cards
+  detail: string; // the failing command / error text / user correction (redacted, clipped)
+  at: string;
+  count: number; // errors in a row, repeats, or corrections
+  lessons: { id: string; kind: Kind; body: string }[]; // past lessons/gotchas that match
+  runId?: string;
+}
+export const LESSON_TAG = "lesson";
 
 export interface WiringStatus { mcp: boolean; rules: boolean; hooks: boolean | null; details: string[] } // hooks null = agent has no hook system
 export interface WiringChange { file: string; action: "create" | "modify" | "none"; summary: string; backup?: string }
@@ -320,4 +349,6 @@ export type HifzEvent =
   | { type: "run.created" | "run.updated"; run: Run }
   | { type: "run.output"; runId: string; text: string; offset: number }
   | { type: "inbox.added"; items: InboxItem[] }
-  | { type: "inbox.resolved"; id: string; accepted: boolean };
+  | { type: "inbox.resolved"; id: string; accepted: boolean }
+  | { type: "alert.raised"; alert: Alert }
+  | { type: "alert.cleared"; id: string };

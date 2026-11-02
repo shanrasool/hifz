@@ -9,8 +9,12 @@ export function brief(db: Database, here: Scope): string {
   const L = (r: any, n = 150) => `${r.id} ${clip(r.body, n)}`;
   const out: string[] = [];
   out.push(`HIFZ ${p || "(no project)"}${here.area ? "/" + here.area : ""} — search before reading md: hifz_search; log via hifz_write.`);
-  const prefs = pick("SELECT * FROM memories WHERE project='*' AND kind IN ('preference','feedback') AND status='active' ORDER BY created DESC, length(id) DESC, id DESC LIMIT 4");
+  const prefs = pick(`SELECT * FROM memories WHERE project='*' AND kind IN ('preference','feedback') AND status='active' AND coalesce(tags,'') NOT LIKE '%"lesson"%' ORDER BY created DESC, length(id) DESC, id DESC LIMIT 4`);
   if (prefs.length) out.push("prefs: " + prefs.map((r) => clip(r.body, 60)).join(" | "));
+  // self-improvement: mistakes agents made before (feedback tagged "lesson"), this project first, then global
+  const lessons = pick(`SELECT * FROM memories WHERE kind='feedback' AND status='active' AND tags LIKE '%"lesson"%' AND project IN (?, '*')
+    ORDER BY (project=?) DESC, updated DESC, length(id) DESC, id DESC LIMIT 5`, p || "*", p || "*");
+  if (lessons.length) out.push("lessons (mistakes not to repeat):\n" + lessons.map((r) => "- " + L(r, 140)).join("\n"));
   if (p && p !== "*") {
     // area session: only this area + project-wide rows; project-root session: everything
     const af = here.area ? " AND (area=? OR area='')" : "";

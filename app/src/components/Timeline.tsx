@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { Memory, SessionSummary } from "../types";
-import { AGENT_IDS, agentColors, clip, hhmm } from "../ui";
+import { AGENT_IDS, agentHue, clip, hexA, hhmm } from "../ui";
 
 const HOUR = 3600_000;
 
@@ -41,10 +41,11 @@ export function Timeline({ sessions, memories, onMemory, focused }: { sessions: 
       <div className="lanes">
         {lanes.length === 0 && <div className="dim">no sessions in this window</div>}
         {lanes.map(({ agent, sessions: ss }) => {
-          const col = agentColors(agent);
+          const hue = agentHue(agent);
+          const col = { bar: hexA(hue, 0.35), live: hue, mark: hue };
           return (
             <div className="lane" key={agent}>
-              <span className="who">{agent}</span>
+              <span className="who" style={{ color: hue }}>{agent}</span>
               <div className="track">
                 {ss.map(({ s, a, b, live }) => (
                   <span key={s.id} className="bar" title={`${s.title ? clip(s.title, 80) + "\n" : ""}${s.scope.project || s.cwd} · ${hhmm(a)}–${live ? "now" : hhmm(b)} · ${s.turns} turns · ${s.memReads} reads`}
