@@ -5,7 +5,7 @@ hifz (Arabic: حفظ, "preservation / memorization") is a local-first memory lay
 ## Principles
 
 1. **Files are the truth.** Every memory is a small markdown file in a git-tracked vault. Everything else (SQLite, vectors) is a cache that can be rebuilt from the vault + project docs.
-2. **One writer per machine.** A single daemon owns the index and the vault. MCP servers, the CLI and the app are thin clients. (Falls back to direct in-process core when the daemon is down, for reads and writes alike, with a file lock.)
+2. **One writer per machine.** A single daemon owns the index and the vault. MCP servers, the CLI and the app are thin clients. No OS service is needed: the first client that finds no daemon starts one (detached, behind `daemon.spawn.lock` so concurrent agents start only one; `HIFZ_AUTOSPAWN=0` turns this off). Clients re-read `daemon.json` and retry when the daemon restarts (new token → 401). If no daemon can be started they fall back to an in-process core (file lock), and the MCP server hands back to the daemon as soon as one answers again.
 3. **Agent-agnostic.** Each agent is integrated through an *adapter*: detect, install wiring (MCP + rules + hooks), read transcripts, scan live processes, build launch commands. Adding an agent = adding one adapter.
 4. **Model-agnostic.** Agentic search and auto-capture run through a *brain* chosen per task: Claude (any model), opencode (any provider/model), or any OpenAI-compatible endpoint (Ollama, llama-server, LM Studio, remote GPU box).
 5. **Human in the loop.** Auto-captured memories land in an inbox. Agent-launched agents with auto/skip-permission modes require approval in the app.

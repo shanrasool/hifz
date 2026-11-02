@@ -1,6 +1,5 @@
 // `hifz` commands. Thin client: talks to the daemon, falls back to in-process core where that makes sense.
-import { spawn } from "child_process";
-import { existsSync, mkdirSync, openSync, unlinkSync } from "fs";
+import { existsSync, unlinkSync } from "fs";
 import { join, resolve } from "path";
 import { HifzError } from "@hifz/core";
 import type { AskEvent, Kind, PermissionMode, Status } from "@hifz/core";
@@ -10,7 +9,8 @@ import {
   type Backend,
 } from "@hifz/mcp";
 import { optNum, optStr, parseArgs, UsageError, type ArgSpec, type Parsed } from "./args.ts";
-import { factories as defaultFactories, MAIN, type Factories } from "./factories.ts";
+import { factories as defaultFactories, selfArgv, type Factories } from "./factories.ts";
+import { autospawnEnabled, spawnDaemon } from "./spawn.ts";
 import { hookStart, hookStop } from "./hooks.ts";
 import { autostartOff, autostartOn, autostartStatus, underLaunchd } from "./autostart.ts";
 
@@ -27,11 +27,13 @@ export interface Io {
 interface Cmd { usage: string; spec?: ArgSpec; run(p: Parsed, x: Ctx): Promise<number | void> }
 interface Ctx { io: Io; home: string; f: Factories; backend(): Promise<Backend> }
 
+const autospawn = (x: Ctx) => autospawnEnabled(x.io.env) ? () => x.f.spawnDaemon(x.home, x.io.env) : undefined;
+
 const say = (x: Ctx, s: string) => x.io.out(s.endsWith("\n") ? s : s + "\n");
 const need = (v: string | undefined, usage: string): string => { if (!v) throw new UsageError(usage); return v; };
 
 async function daemonClient(x: Ctx, what: string): Promise<HifzClient> {
-  const c = await HifzClient.connect(x.home);
+  const c = (await HifzClient.connect(x.home)) ?? (autospawnEnabled(x.io.env) ? await x.f.spawnDaemon(x.home, x.io.env) : null);
   if (!c) throw new HifzError("unavailable", `${what} needs the hifz daemon (start it: hifz daemon start)`);
   return c;
 }
@@ -61,7 +63,7 @@ const COMMANDS: Record<string, Cmd> = {
         if (!what) return void say(x, autostartStatus());
         if (what === "off") return void say(x, autostartOff(apply));
         if (what !== "on") throw new UsageError(this.usage);
-        return void say(x, autostartOn({ argv: [x.f.mcpCommand()[0], MAIN, "daemon", "start"], home: x.home, path: x.io.env.PATH ?? "/usr/bin:/bin", apply }));
+        return void say(x, autostartOn({ argv: [...selfArgv(), "daemon", "start"], home: x.home, path: x.io.env.PATH ?? "/usr/bin:/bin", apply }));
       }
       if (sub === "status") {
         const c = await HifzClient.connect(x.home);
@@ -87,20 +89,9 @@ const COMMANDS: Record<string, Cmd> = {
       if (running) { say(x, `hifz daemon: already running at ${running.url}`); return underLaunchd(x.io.env) ? 0 : 1; }
       const port = optNum(p, "port");
       if (p.flags.detach) {
-        mkdirSync(x.home, { recursive: true });
-        const log = openSync(join(x.home, "daemon.log"), "a");
-        const child = spawn(process.execPath, [MAIN, "daemon", "start", ...(port != null ? ["--port", String(port)] : [])], {
-          detached: true, stdio: ["ignore", log, log], env: { ...process.env, ...x.io.env, HIFZ_HOME: x.home } as NodeJS.ProcessEnv,
-        });
-        let exited = false;
-        child.once("exit", () => { exited = true; });
-        child.unref();
-        for (let i = 0; i < 100 && !exited; i++) {
-          const c = await HifzClient.connect(x.home);
-          if (c) { say(x, `hifz daemon: started ${c.url} (pid ${child.pid}, log ${join(x.home, "daemon.log")})`); return 0; }
-          await Bun.sleep(100);
-        }
-        x.io.err(`hifz daemon: did not come up; see ${join(x.home, "daemon.log")}\n`);
+        const r = await spawnDaemon({ home: x.home, env: x.io.env, ...(port != null ? { port } : {}) });
+        if (r.client) { say(x, `hifz daemon: started ${r.client.url} (${r.pid ? `pid ${r.pid}, ` : ""}log ${r.log})`); return 0; }
+        x.io.err(`hifz daemon: did not come up; see ${r.log}\n`);
         return 1;
       }
       const core = await x.f.openCore(x.home);
@@ -120,7 +111,9 @@ const COMMANDS: Record<string, Cmd> = {
 
   mcp: {
     usage: "hifz mcp   (stdio MCP server for agents)",
-    async run(_p, x) { await runMcpServer({ home: x.home, env: x.io.env, openCore: () => x.f.openCore(x.home) }); },
+    async run(_p, x) {
+      await runMcpServer({ home: x.home, env: x.io.env, openCore: () => x.f.openCore(x.home), spawnDaemon: autospawn(x) });
+    },
   },
 
   search: {
@@ -352,7 +345,7 @@ const COMMANDS: Record<string, Cmd> = {
 };
 
 export const HELP = "hifz — local-first memory + control room for coding agents\n\ncommands:\n" +
-  Object.values(COMMANDS).map((c) => "  " + c.usage).join("\n") + "\n\nhifz <command> --help for details. Data home: $HIFZ_HOME (default ~/.hifz).";
+  Object.values(COMMANDS).map((c) => "  " + c.usage).join("\n") + "\n\nhifz <command> --help for details. Data home: $HIFZ_HOME (default ~/.hifz). The daemon starts on first use; HIFZ_AUTOSPAWN=0 disables that.";
 
 export function defaultIo(): Io {
   return {
@@ -378,7 +371,7 @@ export async function main(argv: string[], io: Io = defaultIo()): Promise<number
   let backend: Promise<Backend> | null = null;
   const x: Ctx = {
     io, home, f,
-    backend: () => (backend ??= connectBackend({ home, openCore: () => f.openCore(home) })),
+    backend: () => (backend ??= connectBackend({ home, openCore: () => f.openCore(home), spawnDaemon: autospawn(x) })),
   };
   try {
     const p = parseArgs(rest, cmd.spec);

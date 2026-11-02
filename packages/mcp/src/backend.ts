@@ -82,9 +82,13 @@ export function coreBackend(core: HifzCore): Backend {
   };
 }
 
-// daemon if it answers, else the injected core factory, else a clear error
-export async function connectBackend(o: { home: string; openCore?: OpenCore }): Promise<Backend> {
-  const c = await HifzClient.connect(o.home);
+// starts a daemon (detached) and resolves with a client once it answers, or null if it didn't come up
+export type SpawnDaemon = () => Promise<HifzClient | null>;
+
+// daemon if it answers, else start one (spawnDaemon), else the injected core factory, else a clear error
+export async function connectBackend(o: { home: string; openCore?: OpenCore; spawnDaemon?: SpawnDaemon }): Promise<Backend> {
+  let c = await HifzClient.connect(o.home);
+  if (!c && o.spawnDaemon) { try { c = await o.spawnDaemon(); } catch { c = null; } }
   if (c) return daemonBackend(c);
   if (o.openCore) return coreBackend(await o.openCore());
   throw new HifzError("unavailable", "hifz daemon not running (start it: hifz daemon start)");

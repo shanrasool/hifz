@@ -147,3 +147,55 @@ describe("mcp stdio", () => {
     expect(TOOLS.length).toBe(14);
   });
 });
+
+describe("mcp resilience", () => {
+  const boot = (home: string, proj: string, port = 0) =>
+    startDaemon({ home, port, core: fakeCore(home, proj), adapters: [fakeAdapter()], brains: fakeBrains(), scanProcesses: () => [], agentPollMs: 60_000 });
+
+  test("daemon restarted with a new token on the same port: reconnects instead of 'bad token'", async () => {
+    const { home, proj } = tmpHome();
+    const d1 = await boot(home, proj);
+    const t = createTools({ home, cwd: proj, env: {} });
+    expect((await t.call("hifz_write", { kind: "fact", body: "first" })).text).toBe("m1 saved");
+    const port = +new URL(d1.url).port, token1 = d1.token;
+    await d1.stop();
+    const d2 = await boot(home, proj, port);
+    cleanups.push(() => d2.stop());
+    expect(d2.token).not.toBe(token1);
+    const r = await t.call("hifz_write", { kind: "fact", body: "second" });
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toBe("m1 saved"); // fresh fake core behind the new daemon
+    expect((await t.backend()).client?.token).toBe(d2.token);
+  });
+
+  test("started on the core fallback: hands back to the daemon once one answers", async () => {
+    const { home, proj } = tmpHome();
+    const fallback = fakeCore(home, proj);
+    const t = createTools({ home, cwd: proj, env: {}, openCore: () => fallback, probeMs: 0 });
+    await t.call("hifz_write", { kind: "fact", body: "offline" });
+    expect((await t.backend()).kind).toBe("core");
+    const d = await boot(home, proj);
+    cleanups.push(() => d.stop());
+    expect((await t.backend()).kind).toBe("daemon");
+    expect((await t.call("hifz_write", { kind: "fact", body: "online" })).text).toBe("m1 saved");
+  });
+
+  test("no daemon: spawnDaemon is tried before the core fallback", async () => {
+    const { home, proj } = tmpHome();
+    let d: Awaited<ReturnType<typeof boot>> | null = null;
+    const t = createTools({
+      home, cwd: proj, env: {}, openCore: () => { throw new Error("should not fall back"); },
+      spawnDaemon: async () => { d = await boot(home, proj); return HifzClient.connect(home); },
+    });
+    cleanups.push(() => d?.stop());
+    expect((await t.call("hifz_write", { kind: "fact", body: "spawned" })).text).toBe("m1 saved");
+    expect((await t.backend()).kind).toBe("daemon");
+  });
+
+  test("spawnDaemon that fails falls back to core", async () => {
+    const { home, proj } = tmpHome();
+    const t = createTools({ home, cwd: proj, env: {}, openCore: () => fakeCore(home, proj), spawnDaemon: async () => null });
+    expect((await t.call("hifz_write", { kind: "fact", body: "x" })).text).toBe("m1 saved");
+    expect((await t.backend()).kind).toBe("core");
+  });
+});

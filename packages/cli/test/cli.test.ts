@@ -17,13 +17,14 @@ function env() {
   const core = fakeCore(home, proj);
   const adapter = fakeAdapter();
   const brains = fakeBrains();
-  const migrated: unknown[] = [];
+  const migrated: unknown[] = [], spawned: number[] = [];
   const f: Factories = {
     ...realFactories,
     openCore: () => core, adapters: () => [adapter], brains: () => brains, capture: () => undefined,
     scanProcesses: () => [], migrate: (o) => { migrated.push(o); return { imported: 3, dryRun: o.dryRun }; }, mcpCommand: () => ["hifz", "mcp"],
+    spawnDaemon: async () => { spawned.push(1); return null; },
   };
-  return { home, proj, core, adapter, brains, f, migrated };
+  return { home, proj, core, adapter, brains, f, migrated, spawned };
 }
 
 async function run(argv: string[], e: ReturnType<typeof env>, o: { stdin?: string; cwd?: string; env?: Record<string, string>; until?: Promise<unknown> } = {}) {
