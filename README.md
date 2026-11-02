@@ -91,12 +91,14 @@ CLI ────────────────────┘             
 
 ### Search: keyword, vectors, or both
 
-Keyword search (SQLite FTS5, BM25) is the default and needs nothing. For paraphrase matches (a search for "login bug" finding "auth token expiry"), set an embedder. hifz then stores vectors in the same SQLite file and fuses both rankings (reciprocal-rank fusion):
+Search is hybrid out of the box. It combines keyword search (SQLite FTS5, BM25) with vector search, so a search for "login bug" also finds "auth token expiry", and fuses the two rankings with reciprocal-rank fusion. Vectors come from a built-in [Model2Vec](https://github.com/MinishLab/model2vec) model (`minishlab/potion-base-8M`, MIT). It runs inside the hifz binary with no server, GPU or API key. The daemon downloads it (~30 MB, pinned and SHA-256 checked) the first time it runs; until then search is keyword-only.
+
+To use a bigger embedder, or none at all:
 
 ```toml
 # ~/.hifz/config.toml
 [models.embed]
-provider = "ollama"
+provider = "ollama"          # or any OpenAI-compatible /v1/embeddings endpoint; provider = "" turns vectors off
 model = "embeddinggemma"
 ```
 

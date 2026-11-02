@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs
 import { tmpdir } from "os";
 import { join } from "path";
 import { createVault, migrateLegacy, openCore, type AgentAdapter, type HifzCore, type ModelChoice, type SessionEvent, type WriteResult } from "@hifz/core";
-import { createBrains, createEmbedder, extractCandidates, isAutoLesson, isLocalURL, NO_BRAIN, resolveChoice } from "@hifz/brains";
+import { BUILTIN_PROVIDER, createBrains, createEmbedder, createStaticEmbedder, extractCandidates, isAutoLesson, isLocalURL, NO_BRAIN, resolveChoice } from "@hifz/brains";
 import type { BrainRegistry, CaptureJob, CaptureResult } from "@hifz/daemon";
 import { factories, setFactories } from "./factories.ts";
 
@@ -15,7 +15,9 @@ const savedChoices = (file: string): Partial<Record<Task, ModelChoice>> => exist
 function embedder(core: HifzCore) {
   const saved = savedChoices(join(core.config.home, "models.json")).embed ?? core.config.models.embed;
   const choice = saved && resolveChoice("embed", saved, core.config.providers);
-  if (!choice?.provider || !choice.model) return null;
+  if (!choice?.provider) return null;
+  if (choice.provider === BUILTIN_PROVIDER) return createStaticEmbedder({ home: core.config.home, model: choice.model });
+  if (!choice.model) return null;
   try { return createEmbedder(choice, core.config.providers); } catch { return null; }
 }
 

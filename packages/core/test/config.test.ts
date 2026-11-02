@@ -19,7 +19,7 @@ describe("loadConfig", () => {
     expect(c.skipDirs).toEqual(DEFAULT_SKIP_DIRS);
     expect(c.skipDirs).toContain("node_modules");
     expect(c.daemon.port).toBe(4848);
-    expect(c.models.embed).toEqual({ provider: "", model: "" });
+    expect(c.models.embed).toEqual({ provider: "builtin", model: "minishlab/potion-base-8M" });
     expect(c.models.search).toEqual({ provider: "auto", model: "" });
     expect(c.models.capture).toEqual({ provider: "auto", model: "" });
     expect(c.providers.map((p) => p.id)).toEqual(["claude", "opencode", "ollama"]);
