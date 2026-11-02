@@ -7,7 +7,7 @@ import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
 import { applyEdits, hasLegacyRules, hasRules, jsonEdit, lifecycleHooks, rulesInstall, rulesUninstall, tomlHasTable, tomlReplaceTable, tomlTable, type Edit } from "./wiring.ts";
-import { clip, headLines, hookCommand, readJson, isRealPrompt, jsonlFrom, memTool, mtime, parse, readText, summarizeInput, tailLines, textOf, mapYield } from "./util.ts";
+import { clip, headLines, hookCommand, readJson, isRealPrompt, eachLine, jsonlFrom, memTool, mtime, parse, readText, summarizeInput, tailLines, textOf, mapYield } from "./util.ts";
 
 const cleanPrompt = (t: string) => t.replace(/<\/?image[^>]*>/g, "").replace(/\s+/g, " ").trim();
 export const codexSessionId = (file: string) => basename(file, ".jsonl").replace(/^rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-/, "");
@@ -87,12 +87,12 @@ export function codexAdapter(o: AdapterOpts = {}): AgentAdapter {
     const s = summaries.get(file, () => {
       const sum = new Summarizer(), st = { names: new Map<string, string>() } as { model?: string; names: Map<string, string> };
       let cwd = "", id = codexSessionId(file), started = "";
-      for (const l of jsonlFrom(file).lines) {
+      eachLine(file, 0, (l) => {
         const e = parse(l);
         if (e?.type === "session_meta") { cwd ||= e.payload?.cwd ?? ""; id = e.payload?.id ?? id; started ||= e.payload?.timestamp ?? ""; }
         if (e?.type === "turn_context" && !cwd) cwd = e.payload?.cwd ?? "";
         for (const ev of codexLineEvents(e, st, ctx.home)) sum.add(ev);
-      }
+      });
       return sum.build("codex", id, cwd, ctx.scopeOf(cwd), { transcriptPath: file, ...(started ? { started } : {}) });
     });
     const title = titles.get(s.id);

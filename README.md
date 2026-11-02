@@ -103,7 +103,7 @@ CLI ────────────────────┘             
 
 ### Search: keyword, vectors, or both
 
-Search is hybrid out of the box. It combines keyword search (SQLite FTS5, BM25) with vector search, so a search for "login bug" also finds "auth token expiry", and fuses the two rankings with reciprocal-rank fusion. Vectors come from a built-in [Model2Vec](https://github.com/MinishLab/model2vec) model (`minishlab/potion-base-8M`, MIT). It runs inside the hifz binary with no server, GPU or API key. The daemon downloads it (~30 MB, pinned and SHA-256 checked) the first time it runs; until then search is keyword-only.
+Search is hybrid out of the box. It combines keyword search (SQLite FTS5, BM25) with vector search, so a search for "login bug" also finds "auth token expiry", and fuses the two rankings with reciprocal-rank fusion. Vectors come from a built-in [Model2Vec](https://github.com/MinishLab/model2vec) model (`minishlab/potion-retrieval-32M`, MIT). It runs inside the hifz binary with no server, GPU or API key, at about 20 µs per text. The daemon downloads it (~130 MB, pinned and SHA-256 checked) the first time it runs; until then search is keyword-only. On a slow connection, `model = "minishlab/potion-base-8M"` is ~30 MB but recalls less.
 
 To use a bigger embedder, or none at all:
 

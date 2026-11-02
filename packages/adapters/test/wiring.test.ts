@@ -64,3 +64,21 @@ test("protobuf round trip", () => {
   expect(m!.get(1)).toEqual([14]);
   expect(pbDecode(new Uint8Array([0x0a, 0x05, 0x01]))).toBe(null); // truncated length-delimited field
 });
+
+test("eachLine streams complete lines across chunk boundaries and reports the resume offset", async () => {
+  const { eachLine, jsonlFrom } = await import("../src/util.ts");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("fs");
+  const { tmpdir } = await import("os");
+  const { join } = await import("path");
+  const d = mkdtempSync(join(tmpdir(), "hifz-lines-")), f = join(d, "t.jsonl");
+  const long = "x".repeat(50);
+  writeFileSync(f, `{"a":1}\n\n${long}\n{"é":"ü"}\npartial`);
+  const got: string[] = [];
+  const next = eachLine(f, 0, (l) => got.push(l), 7); // tiny chunks: lines and a multi-byte char straddle reads
+  expect(got).toEqual(['{"a":1}', long, '{"é":"ü"}']);
+  expect(next).toBe(Buffer.byteLength(`{"a":1}\n\n${long}\n{"é":"ü"}\n`));
+  expect(jsonlFrom(f, next)).toEqual({ lines: [], next });
+  expect(jsonlFrom(f, 8).lines).toEqual([long, '{"é":"ü"}']);
+  expect(eachLine(join(d, "missing"), 5, () => {})).toBe(5);
+  rmSync(d, { recursive: true, force: true });
+});

@@ -23,7 +23,7 @@ export function defaultConfig(home: string): HifzConfig {
       // "auto" = the first installed agent CLI (claude, opencode); model "" = that provider's default
       search: { provider: "auto", model: "" },
       capture: { provider: "auto", model: "" },
-      embed: { provider: "builtin", model: "minishlab/potion-base-8M" }, // built-in Model2Vec, ~30 MB on first run; provider "" = keyword only
+      embed: { provider: "builtin", model: "minishlab/potion-retrieval-32M" }, // built-in Model2Vec, ~130 MB on first run; provider "" = keyword only
     },
     providers: [
       { id: "claude", kind: "claude", label: "Claude" },

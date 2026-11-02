@@ -7,7 +7,7 @@ import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
 import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, lifecycleHooks, rulesInstall, rulesUninstall, setEntry, type Edit } from "./wiring.ts";
-import { claudeSlug, clip, hookCommand, isRealPrompt, jsonlFrom, memTool, mtime, parse, readJson, readText, summarizeInput, tailLines, textOf, mapYield } from "./util.ts";
+import { claudeSlug, clip, hookCommand, isRealPrompt, eachLine, jsonlFrom, memTool, mtime, parse, readJson, readText, summarizeInput, tailLines, textOf, mapYield } from "./util.ts";
 
 const HIFZ_HOOK_RX = /\bhook claude-(start|stop)\b/;
 const LEGACY_HOOK_RX = /mem\.ts hook-(start|stop)\b/;
@@ -61,13 +61,13 @@ export function claudeAdapter(o: AdapterOpts = {}): AgentAdapter {
     return summaries.get(file, () => {
       const sum = new Summarizer(), names = new Map<string, string>();
       let cwd = "", aiTitle = "";
-      for (const l of jsonlFrom(file).lines) {
+      eachLine(file, 0, (l) => {
         const e = parse(l);
-        if (!e) continue;
+        if (!e) return;
         if (!cwd && typeof e.cwd === "string" && !e.isSidechain) cwd = e.cwd;
         if (e.type === "ai-title" && e.aiTitle) aiTitle = e.aiTitle;
         for (const ev of claudeLineEvents(e, names, ctx.home)) sum.add(ev);
-      }
+      });
       return sum.build("claude", basename(file, ".jsonl"), cwd, ctx.scopeOf(cwd), { transcriptPath: file, ...(aiTitle ? { title: clip(aiTitle, 120) } : {}) });
     });
   }

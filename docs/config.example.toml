@@ -45,8 +45,8 @@ provider = "auto"
 model = ""
 
 [models.embed]                   # vectors for hybrid search (keyword + vector, fused)
-provider = "builtin"             # default: built-in Model2Vec, runs in-process, ~30 MB download on first run
-model = "minishlab/potion-base-8M"   # any Model2Vec repo on Hugging Face works (e.g. minishlab/potion-retrieval-32M)
+provider = "builtin"             # default: built-in Model2Vec, runs in-process, ~130 MB download on first run
+model = "minishlab/potion-retrieval-32M"   # any Model2Vec repo works; minishlab/potion-base-8M is ~30 MB but recalls less
 # provider = ""                  # keyword search only, nothing downloaded
 # provider = "ollama"            # or a bigger local model via Ollama / any OpenAI-compatible /v1/embeddings:
 # model = "embeddinggemma"

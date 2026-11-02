@@ -197,7 +197,7 @@ describe("hybrid search", () => {
     // keyword + vector agreement ranks first
     const both = await core.search("car", { mode: "hybrid" });
     expect(both[0].score).toBeGreaterThan(1 / 61);
-    expect(both[0].score).toBeLessThanOrEqual(2 / 61);
+    expect(both[0].score).toBeLessThanOrEqual((2 / 61) * 2 * 1.4); // both lists × memory weight × at most the global boost
   });
 
   test("vectors invalidated on body edit; new memories pending; embedder failure falls back to keyword", async () => {
@@ -211,6 +211,21 @@ describe("hybrid search", () => {
     expect(await core.embedPending(e)).toBe(1);
     core.setEmbedder({ id: e.id, dims: 64, embed: async () => { throw new Error("down"); } });
     expect((await core.search("feline", { mode: "hybrid" }))[0].id).toBe(m.id);
+    core.setEmbedder(null);
+  });
+
+  test("hybrid: a memory only vectors find beats doc chunks both lists find", async () => {
+    files(join(home, "p"), { "docs/mail.md": "# Mail\nmail provider transactional notes\n\n# Lists\nprovider mail lists, transactional too" });
+    core.reindex();
+    const m = core.write({ kind: "fact", project: "p", body: "Signup emails go through Postmark" });
+    // the query vector is closest to the memory; doc chunks are close too, and they also match on keywords
+    const vec = (t: string) => (t.includes("Postmark") ? [1, 0] : /mail|provider/.test(t) ? [0.9, 0.44] : [0, 1]);
+    const e = { id: "fake:mw", dims: 2, embed: async (ts: string[], kind: string) => ts.map((t) => Float32Array.from(kind === "query" ? [1, 0] : vec(t))) };
+    await core.embedPending(e);
+    core.setEmbedder(e);
+    const hs = await core.search("transactional mail provider", { mode: "hybrid", here: { project: "p", area: "" } });
+    expect(hs.some((h) => h.type === "chunk")).toBe(true);
+    expect(hs[0]!.id).toBe(m.id);
     core.setEmbedder(null);
   });
 

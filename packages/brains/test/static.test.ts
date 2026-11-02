@@ -52,15 +52,21 @@ test("embedder downloads once, queries fall back until loaded, unpinned repos sk
   const fetchFn = (async (url: string) => { calls++; return new Response(new Uint8Array(f[String(url).split("/").pop()!]!)); }) as unknown as typeof fetch;
   const e = createStaticEmbedder({ home, model: "acme/tiny", fetchFn });
   expect(e.id).toBe("builtin:acme/tiny");
-  await expect(e.embed(["hello"], "query")).rejects.toThrow("still loading");
+  await expect(e.embed(["hello"], "query")).rejects.toThrow("still downloading");
   const [d] = await e.embed(["hello world"], "document");
   expect(d!.length).toBe(4);
   expect(e.dims).toBe(4);
   expect((await e.embed(["hello"], "query"))[0]!.length).toBe(4);
   expect(calls).toBe(3);
   expect(existsSync(join(modelDir(home, "acme/tiny"), "model.safetensors"))).toBe(true);
-  await createStaticEmbedder({ home, model: "acme/tiny", fetchFn }).embed(["x"], "document");
-  expect(calls).toBe(3); // cached on disk
+  const twin = createStaticEmbedder({ home, model: "acme/tiny", fetchFn });
+  expect((await twin.embed(["hello"], "query"))[0]!.length).toBe(4); // shares the loaded model
+  expect(calls).toBe(3);
+  // a fresh process (empty in-memory cache) with the model on disk answers its first query
+  const other = mkdtempSync(join(tmpdir(), "hifz-static-")); dirs.push(other);
+  const dir2 = modelDir(other, "acme/tiny");
+  await ensureStaticModel(dir2, "acme/tiny", fetchFn);
+  expect((await createStaticEmbedder({ home: other, model: "acme/tiny", fetchFn }).embed(["hello"], "query"))[0]!.length).toBe(4);
 });
 
 test("pinned default model rejects a tampered download", async () => {

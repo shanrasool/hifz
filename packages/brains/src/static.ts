@@ -1,4 +1,5 @@
-// Built-in embedder: Model2Vec static embeddings (default minishlab/potion-base-8M: 256 dims, ~30 MB, MIT).
+// Built-in embedder: Model2Vec static embeddings (default minishlab/potion-retrieval-32M: 512 dims, ~130 MB, MIT;
+// retrieval-tuned, clearly better at memory recall than potion-base-8M, which stays available as a ~30 MB option).
 // Pure TypeScript (BERT WordPiece tokenizer + mean of token vectors), so it runs inside the single hifz binary on
 // every OS with no native code, no server and no API key. Weights download once into $HIFZ_HOME/models/.
 import { createHash } from "crypto";
@@ -7,11 +8,19 @@ import { join } from "path";
 import type { Embedder } from "@hifz/core";
 
 export const BUILTIN_PROVIDER = "builtin";
-export const STATIC_DEFAULT = "minishlab/potion-base-8M";
+export const STATIC_DEFAULT = "minishlab/potion-retrieval-32M";
 const MAX_TOKENS = 512; // model2vec's encode() default
 
 // pinned revision + hashes for the default model; other repos download from main unverified (user's choice)
 const PINNED: Record<string, { rev: string; sha256: Record<string, string> }> = {
+  "minishlab/potion-retrieval-32M": {
+    rev: "6fc8051fab2a1e0ee76689cf08c853792ac285e7",
+    sha256: {
+      "config.json": "63c00d90824c832c04ec1d02b6a983fb90489bf049f29fbff15ba481b8a432ee",
+      "tokenizer.json": "7d75cbc54318138807c401b0f0c9721117c628b39de8e8e0edb6cb17e0ee7d18",
+      "model.safetensors": "07609e5bd33aad37900b3fd62f4ec96f6daec88ca4d46b9d8b928bfababf6ea0",
+    },
+  },
   "minishlab/potion-base-8M": {
     rev: "bf8b056651a2c21b8d2565580b8569da283cab23",
     sha256: {
@@ -127,16 +136,19 @@ export class WordPiece {
 }
 
 // ---------- safetensors (one F32 matrix) ----------
+// memory-mapped: only the rows of tokens actually seen get paged in, so the daemon doesn't hold the whole table
 function readMatrix(file: string): { data: Float32Array; rows: number; dims: number } {
-  const buf = readFileSync(file);
+  let buf: Buffer;
+  try { const m = Bun.mmap(file, { shared: false }); buf = Buffer.from(m.buffer, m.byteOffset, m.byteLength); } catch { buf = readFileSync(file); }
   const n = Number(buf.readBigUInt64LE(0));
   const header = JSON.parse(buf.subarray(8, 8 + n).toString("utf8"));
   const key = "embeddings" in header ? "embeddings" : Object.keys(header).find((k) => k !== "__metadata__");
   const t = key && header[key];
   if (!t || t.dtype !== "F32" || t.shape?.length !== 2) throw new Error(`static embedder: ${file}: expected one F32 matrix`);
   const [a, b] = t.data_offsets as [number, number];
-  const bytes = buf.subarray(8 + n + a, 8 + n + b);
-  const data = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const start = buf.byteOffset + 8 + n + a, len = b - a;
+  // safetensors pads the header to 8 bytes, so the data is aligned for a zero-copy view; copy only if a file isn't
+  const data = start % 4 === 0 ? new Float32Array(buf.buffer, start, len / 4) : new Float32Array(buf.buffer.slice(start, start + len));
   return { data, rows: t.shape[0], dims: t.shape[1] };
 }
 
@@ -165,24 +177,32 @@ export function loadStaticModel(dir: string): StaticModel {
   };
 }
 
+// one copy per model dir: the daemon's background indexer and core's search share it
+const shared = new Map<string, { loading: Promise<StaticModel> | null; loaded: StaticModel | null }>();
+
 /** Embedder over a Model2Vec model; downloads it on first use. */
 export function createStaticEmbedder(o: { home: string; model?: string; fetchFn?: typeof fetch }): Embedder {
   const repo = o.model || STATIC_DEFAULT, dir = modelDir(o.home, repo);
-  let model: Promise<StaticModel> | null = null, loaded: StaticModel | null = null;
-  const get = () => (model ??= ensureStaticModel(dir, repo, o.fetchFn).then(() => (loaded = loadStaticModel(dir)))
-    .catch((e) => { model = null; throw e; }));
+  if (!shared.has(dir)) shared.set(dir, { loading: null, loaded: null });
+  const m = shared.get(dir)!;
+  const get = () => (m.loading ??= ensureStaticModel(dir, repo, o.fetchFn).then(() => (m.loaded = loadStaticModel(dir)))
+    .catch((e) => { m.loading = null; throw e; }));
   let dims: number | null = null;
   return {
     id: `${BUILTIN_PROVIDER}:${repo}`,
     get dims() { return dims; },
     async embed(texts, kind) {
       // a search must not wait for the first-run download: start it and let the caller fall back to keyword search
-      if (kind === "query" && !loaded) { get().catch(() => {}); throw new Error(`embedder ${repo} is still loading`); }
-      const m = loaded ?? (await get());
-      dims = m.dims;
+      if (kind === "query" && !m.loaded) {
+        // on disk already: loading takes a few ms, do it now; otherwise start the download and let search use keywords
+        if (FILES.every((f) => existsSync(join(dir, f)))) m.loaded = loadStaticModel(dir);
+        else { get().catch(() => {}); throw new Error(`embedder ${repo} is still downloading`); }
+      }
+      const model = m.loaded ?? (await get());
+      dims = model.dims;
       const out: Float32Array[] = [];
       for (let i = 0; i < texts.length; i++) {
-        out.push(m.embed(texts[i] ?? ""));
+        out.push(model.embed(texts[i] ?? ""));
         if (i % 64 === 63) await new Promise((r) => setImmediate(r)); // stay responsive on big reindexes
       }
       return out;

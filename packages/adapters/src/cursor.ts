@@ -8,7 +8,7 @@ import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
 import { applyEdits, deleteEntry, flatHooks, jsonEdit, setEntry } from "./wiring.ts";
-import { clip, hookCommand, iso, isRealPrompt, jsonlFrom, mtime, parse, readJson, textOf, mapYield } from "./util.ts";
+import { clip, hookCommand, iso, isRealPrompt, eachLine, jsonlFrom, mtime, parse, readJson, textOf, mapYield } from "./util.ts";
 
 export const cursorSlug = (cwd: string) => cwd.replace(/^\/+/, "").replace(/[^a-zA-Z0-9]/g, "-");
 const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "-");
@@ -82,7 +82,7 @@ export function cursorAdapter(o: AdapterOpts = {}): AgentAdapter {
     return sums.get(file, () => {
       const sum = new Summarizer();
       const st = statSync(file), t = iso(st.mtimeMs);
-      for (const l of jsonlFrom(file).lines) for (const e of cursorLineEvents(parse(l), t)) sum.add(e);
+      eachLine(file, 0, (l) => { for (const e of cursorLineEvents(parse(l), t)) sum.add(e); });
       const cwd = hint ?? cwdOf(slug);
       return sum.build("cursor", basename(file, ".jsonl"), cwd, ctx.scopeOf(cwd), { started: iso(st.birthtimeMs || st.mtimeMs), ended: t, transcriptPath: file });
     });
