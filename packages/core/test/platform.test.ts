@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { etime, extraBinDirs, findBin, listProcesses, normalizeCmdline, parseWinProcs, processCwds, runnable } from "../src/platform.ts";
+import { etime, extraBinDirs, findBin, listProcesses, normalizeCmdline, parseWinProcs, processCwds, runCapture, runnable } from "../src/platform.ts";
 // Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
 const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
@@ -67,3 +67,32 @@ test("listProcesses / processCwds on this machine", async () => {
   const cwds = await processCwds([process.pid]);
   if (process.platform !== "win32") expect(cwds.get(process.pid)).toBeTruthy();
 });
+
+test.skipIf(process.platform === "win32")("runCapture: keeps output on non-zero exit, never rejects, times out even when a grandchild holds stdout", async () => {
+  expect(await runCapture(["sh", "-c", "echo out; echo err >&2; exit 1"])).toEqual({ stdout: "out\n", stderr: "err\n" });
+  expect(await runCapture(["/nope/missing"])).toEqual({ stdout: "", stderr: "" });
+  const t = Date.now();
+  expect((await runCapture(["sh", "-c", "echo hi; sleep 5 & wait"], { timeoutMs: 200 })).stdout).toBe("");
+  expect(Date.now() - t).toBeLessThan(2000);
+});
+
+// macOS only: rss misses compressed pages (it stayed flat while the daemon leaked 12 GB), so this needs the physical footprint
+test.skipIf(process.platform !== "darwin")("runCapture does not retain captured output", async () => {
+  const footprintMB = () => {
+    const m = /phys_footprint:\s*([\d.]+)\s*(KB|MB|GB)/.exec(Bun.spawnSync(["footprint", "-p", String(process.pid)]).stdout.toString());
+    if (!m) throw new Error("no footprint output");
+    return +m[1]! * { KB: 1 / 1024, MB: 1, GB: 1024 }[m[2] as "KB" | "MB" | "GB"];
+  };
+  const dir = mkdtempSync(join(tmpdir(), "hifz-capture-"));
+  try {
+    const f = join(dir, "out.txt");
+    writeFileSync(f, Array.from({ length: 4000 }, (_, i) => `${i} some process line with arguments ${i * 7919}`).join("\n"));
+    const size = Bun.file(f).size;
+    for (let i = 0; i < 50; i++) expect((await runCapture(["cat", f])).stdout.length).toBe(size);
+    Bun.gc(true);
+    const before = footprintMB();
+    for (let i = 0; i < 600; i++) await runCapture(["cat", f]); // Bun 1.2.7 Response(Bun.spawn().stdout) retains nearly all of it
+    Bun.gc(true);
+    expect(footprintMB() - before).toBeLessThan(size * 600 / (1 << 20) / 2);
+  } finally { rmQuiet(dir); }
+}, 60_000);
