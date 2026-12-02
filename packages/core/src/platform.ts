@@ -1,4 +1,5 @@
 // OS differences in one place: binary lookup, spawning, process listing. macOS, Linux and native Windows.
+import { execFile } from "child_process";
 import { existsSync, readlinkSync, statSync } from "fs";
 import { homedir } from "os";
 import { delimiter, isAbsolute, join } from "path";
@@ -84,15 +85,30 @@ export function etime(ms: number): string {
 type Run = (argv: string[]) => Promise<string>;
 // a cold PowerShell + CIM query can take 10 s+ on a busy Windows box
 const RUN_TIMEOUT = IS_WIN ? 30_000 : 8000;
-const run: Run = async (argv) => {
-  try {
-    const p = Bun.spawn(argv, { stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true } as Parameters<typeof Bun.spawn>[1]);
-    const timer = setTimeout(() => p.kill(), RUN_TIMEOUT);
-    const out = await new Response(p.stdout as ReadableStream).text();
-    clearTimeout(timer);
-    return out;
-  } catch { return ""; }
-};
+/**
+ * Run a short command, capture its output; never rejects (spawn failure or timeout = empty output).
+ * Uses child_process rather than `new Response(Bun.spawn(...).stdout).text()`: on Bun 1.2.7 the latter never frees the
+ * captured output (native memory, invisible to GC and to rss once compressed), and a `ps` every 3 s grew to 12 GB in 5 days.
+ */
+export function runCapture(argv: string[], o: { timeoutMs?: number; env?: Record<string, string | undefined> } = {}): Promise<{ stdout: string; stderr: string }> {
+  const none = { stdout: "", stderr: "" };
+  return new Promise((resolve) => {
+    let p: ReturnType<typeof execFile> | undefined;
+    // a grandchild can hold stdout open past a kill, so the timeout settles on its own instead of waiting for close
+    const timer = setTimeout(() => {
+      resolve(none);
+      try { p?.kill("SIGKILL"); } catch {}
+      p?.stdout?.destroy();
+      p?.stderr?.destroy();
+    }, o.timeoutMs ?? RUN_TIMEOUT);
+    try {
+      p = execFile(argv[0]!, argv.slice(1), { encoding: "utf8", maxBuffer: 64 << 20, windowsHide: true, ...(o.env ? { env: o.env as NodeJS.ProcessEnv } : {}) },
+        (_err, stdout, stderr) => { clearTimeout(timer); resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? "") }); }); // non-zero exit still has output (lsof)
+      p.stdin?.end();
+    } catch { clearTimeout(timer); resolve(none); }
+  });
+}
+const run: Run = async (argv) => (await runCapture(argv)).stdout;
 
 export function parsePsOutput(out: string): ProcInfo[] {
   const procs: ProcInfo[] = [];
