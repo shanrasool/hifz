@@ -1,16 +1,16 @@
 // stdio MCP server (newline-delimited JSON-RPC), ported from legacy mem.ts mcp(). Thin client of the daemon.
 import { HifzError } from "@hifz/core";
 import type { AskEvent, Kind, PermissionMode, Status } from "@hifz/core";
-import { DaemonUnreachable, VERSION } from "@hifz/daemon";
-import { connectBackend, hifzHome, needDaemon, type Backend, type OpenCore } from "./backend.ts";
+import { DaemonUnreachable, HifzClient, VERSION } from "@hifz/daemon";
+import { connectBackend, daemonBackend, hifzHome, needDaemon, type Backend, type OpenCore, type SpawnDaemon } from "./backend.ts";
 import { agentLines, chunkText, closeText, hitsText, memoryText, runLine, writeText } from "./format.ts";
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-// legacy schemas, verbatim (existing agent rule files call these)
+// legacy mem_* schemas (rule files written for the old `mem` tool call these)
 const LEGACY = [
   { name: "mem_search", description: "Search project memory + indexed md docs (FTS). Use BEFORE reading md files. Returns ids: m=memory, c=doc chunk.",
-    inputSchema: { type: "object", properties: { q: { type: "string" }, project: { type: "string", description: "ghost-ai|ghost-ai-pc|proof-of-war|ghostwallet-website; omit = current first, then all" },
+    inputSchema: { type: "object", properties: { q: { type: "string" }, project: { type: "string", description: "project name; omit = current first, then all" },
       kind: { type: "string", description: "memories only, of this kind" }, limit: { type: "number" } }, required: ["q"] } },
   { name: "mem_get", description: "Full text of id (m12 / c345). around=N adds neighbour chunks.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, around: { type: "number" } }, required: ["id"] } },
@@ -47,8 +47,11 @@ export const TOOLS = [
   { name: "agent_status", description: "Status + output tail of a run started with agent_run.",
     inputSchema: { type: "object", properties: { id: S, tail: { type: "number", description: "chars of output (default 2000)" } }, required: ["id"] } },
   { name: "agent_list", description: "Installed agents, their live sessions, and active/recent runs.", inputSchema: { type: "object", properties: {} } },
-  ...LEGACY,
 ];
+
+// the legacy mem_* names are always callable, but only listed with HIFZ_MEM_ALIASES=1: every listed tool costs agents context
+export const LEGACY_TOOLS = LEGACY;
+export const listTools = (env: Record<string, string | undefined>) => (/^(1|true|yes|on)$/i.test(env.HIFZ_MEM_ALIASES ?? "") ? [...TOOLS, ...LEGACY] : TOOLS);
 
 export interface McpOptions {
   home?: string;
@@ -56,6 +59,8 @@ export interface McpOptions {
   cwd?: string;
   openCore?: OpenCore; // daemon-down fallback, wired by the integrator
   connect?: () => Promise<Backend>; // override backend selection (tests)
+  spawnDaemon?: SpawnDaemon; // start a daemon when none answers (auto-spawn), wired by the integrator
+  probeMs?: number; // while on the core fallback, how often to look for a daemon again (default 5s)
 }
 
 type Result = { text: string; isError?: boolean };
@@ -65,11 +70,27 @@ export function createTools(o: McpOptions = {}) {
   const home = o.home ?? hifzHome(env);
   const cwd = o.cwd ?? env.HIFZ_CWD ?? env.MEM_CWD ?? process.cwd();
   const agent = env.HIFZ_AGENT || "unknown";
-  const connect = o.connect ?? (() => connectBackend({ home, openCore: o.openCore }));
+  const connect = o.connect ?? (() => connectBackend({ home, openCore: o.openCore, spawnDaemon: o.spawnDaemon }));
+  const probeMs = o.probeMs ?? 5_000;
   let backend: Promise<Backend> | null = null;
+  let lastProbe = Date.now();
   let reindexed = false;
 
-  const get = () => (backend ??= connect().catch((e) => { backend = null; throw e; }));
+  const get = async (): Promise<Backend> => {
+    const cur = backend && (await backend.catch(() => null));
+    // on the in-process fallback: hand back to the daemon as soon as one answers, so there is one writer again
+    if (cur?.kind === "core" && Date.now() - lastProbe >= probeMs) {
+      lastProbe = Date.now();
+      const c = await HifzClient.connect(home, 300);
+      if (c) {
+        const old = cur.core;
+        backend = Promise.resolve(daemonBackend(c));
+        // calls already running on the old core finish first
+        if (old) setTimeout(() => old.shutdown(), 30_000).unref?.();
+      }
+    }
+    return (backend ??= connect().then((b) => { lastProbe = Date.now(); return b; }, (e) => { backend = null; throw e; }));
+  };
 
   async function run(name: string, a: any, b: Backend): Promise<string> {
     switch (name) {
@@ -154,7 +175,7 @@ export function createTools(o: McpOptions = {}) {
       let b = await get();
       try { return { text: await run(name, args ?? {}, b) }; } catch (e) {
         if (!(e instanceof DaemonUnreachable)) throw e;
-        backend = null; // daemon went away: reconnect (or fall back to core) once
+        backend = null; // daemon went away or restarted with a new token: reconnect (respawn, or fall back to core) once
         b = await get();
         return { text: await run(name, args ?? {}, b) };
       }
@@ -163,7 +184,7 @@ export function createTools(o: McpOptions = {}) {
     }
   }
 
-  return { tools: TOOLS, call, backend: get };
+  return { tools: listTools(env), call, backend: get };
 }
 
 export async function runMcpServer(o: McpOptions & { input?: AsyncIterable<Uint8Array>; write?: (s: string) => void } = {}) {
@@ -180,7 +201,7 @@ export async function runMcpServer(o: McpOptions & { input?: AsyncIterable<Uint8
       if (method === "initialize") {
         const want = params?.protocolVersion;
         send({ jsonrpc: "2.0", id, result: { protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[0], capabilities: { tools: {} }, serverInfo: { name: "hifz", version: VERSION } } });
-      } else if (method === "tools/list") send({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
+      } else if (method === "tools/list") send({ jsonrpc: "2.0", id, result: { tools: tools.tools } });
       else if (method === "tools/call") {
         const r = await tools.call(String(params?.name ?? ""), params?.arguments ?? {});
         send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: r.text }], ...(r.isError ? { isError: true } : {}) } });

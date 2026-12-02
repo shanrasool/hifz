@@ -1,5 +1,6 @@
 // Claude brain: headless `claude -p` with the hifz MCP server and only the read-only hifz tools.
 import { tmpdir } from "node:os";
+import { isPathLike } from "@hifz/core";
 import type { AskContext, AskEvent, Brain, ChatMessage, ModelInfo, ProviderConfig, ProviderInfo } from "@hifz/core";
 import { ASK_SYSTEM, JSON_ONLY, clip, extractJson, parseCitations, renderMessages } from "./prompt.ts";
 import { bunSpawn, type SpawnFn } from "./proc.ts";
@@ -119,7 +120,7 @@ export class ClaudeBrain implements Brain {
   }
 
   async info(): Promise<ProviderInfo> {
-    const found = this.bin.includes("/") ? await Bun.file(this.bin).exists() : !!Bun.which(this.bin);
+    const found = isPathLike(this.bin) ? await Bun.file(this.bin).exists() : !!Bun.which(this.bin);
     return { id: this.id, kind: this.kind, label: this.p.label ?? "Claude Code", available: found, models: CLAUDE_MODELS,
       ...(found ? {} : { error: `${this.bin} not found on PATH` }) };
   }

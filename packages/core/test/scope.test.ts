@@ -13,24 +13,24 @@ const mk = (...p: string[]) => { mkdirSync(join(...p), { recursive: true }); ret
 describe("discovery + scope", () => {
   test("discovers direct children with a marker, slugifies, resolves collisions", () => {
     const work = d(), other = d(), home = d();
-    mk(work, "Proof of War", ".git");
+    mk(work, "Space Game", ".git");
     mk(work, "app", ".git");
     mk(work, "no-marker", "docs");
     mk(work, "node_modules", "x", ".git");
     mk(work, "deep", "nested", ".git"); // only direct children count
     mk(other, "App", ".git");
-    mk(other, "proof-of-war", ".git");
+    mk(other, "space-game", ".git");
     mk(other, "pkg");
     writeFileSync(join(other, "pkg", "package.json"), "{}");
     const cfg = testConfig(home, { discovery: { auto: true, roots: [work, other], markers: [".git", "package.json"] },
       projects: { app: { path: mk(home, "explicit-app") } } });
-    expect(discover(cfg).map((p) => p.name).sort()).toEqual(["app", "app", "pkg", "proof-of-war", "proof-of-war"]);
+    expect(discover(cfg).map((p) => p.name).sort()).toEqual(["app", "app", "pkg", "space-game", "space-game"]);
     const ps = new Projects(cfg, openDb(":memory:"));
     const byRoot = Object.fromEntries(ps.all().map((p) => [p.root, p]));
     expect(byRoot[join(home, "explicit-app")]).toMatchObject({ name: "app", discovered: false });
     const names = ps.all().map((p) => p.name).sort();
-    expect(names).toEqual(["app", "app-2", "app-3", "pkg", "proof-of-war", "proof-of-war-2"]);
-    expect(ps.all().find((p) => p.root === join(work, "Proof of War"))!.discovered).toBe(true);
+    expect(names).toEqual(["app", "app-2", "app-3", "pkg", "space-game", "space-game-2"]);
+    expect(ps.all().find((p) => p.root === join(work, "Space Game"))!.discovered).toBe(true);
     expect(ps.all()[0].docGlobs).toEqual(["**/*.md", "**/*.mdx"]);
   });
 

@@ -32,7 +32,7 @@ const SECRETS: [string, string][] = [
   ["wif", j("5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4", "dZ1jvhTVqvbTLvyTJ")],
 ];
 const CLEAN = [
-  "Desktop perps move Imperial -> Phoenix (Wave U, spec first). Adopt privacy-wallet's Phoenix tooling too.",
+  "Desktop jobs move Redis -> Postgres (Wave U, spec first). Adopt acme-api's Postgres tooling too.",
   "We decided the secret sauce is caching; the token budget is 16k. Password reset flow lives in auth/.",
   "commit 99c19a2 and full sha 9fceb02d0ae598e95dc970b74767f19372d61af8 fixed it",
   "session 32ae4502-61e3-435c-b3af-fc5c00d48514 used uuid 123e4567-e89b-12d3-a456-426614174000",

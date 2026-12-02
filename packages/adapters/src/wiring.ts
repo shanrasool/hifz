@@ -1,15 +1,20 @@
 // Config-file editing for install/uninstall: JSON (indent preserved), TOML tables, markdown rule blocks.
 // Edits are computed in memory first; `applyEdits` writes them (with *.bak-hifz backups) only when not a dry run.
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
 import { dirname } from "path";
 import type { WiringChange } from "@hifz/core";
 import { readText } from "./util.ts";
 import { RULES_BEGIN, RULES_END, rulesBlock } from "./rules.ts";
 
-export interface Edit { file: string; before: string | null; after: string | null; summary: string } // after null = unparseable, skip
+export interface Edit { file: string; before: string | null; after: string | null; summary: string; remove?: boolean } // after null = unparseable, skip; remove = delete the file
 
 export function applyEdits(edits: Edit[], dryRun: boolean): WiringChange[] {
   return edits.map((e) => {
+    if (e.remove) {
+      if (e.before === null) return { file: e.file, action: "none", summary: e.summary };
+      if (!dryRun) rmSync(e.file, { force: true });
+      return { file: e.file, action: "delete", summary: e.summary };
+    }
     if (e.after === null || e.after === e.before) return { file: e.file, action: "none", summary: e.summary };
     const action = e.before === null ? "create" : "modify";
     const backup = action === "modify" ? e.file + ".bak-hifz" : undefined;
@@ -127,4 +132,59 @@ export function rulesUninstall(file: string): Edit {
   if (!hasRules(before)) return { file, before, after: before, summary: "no hifz rules block" };
   const after = before!.replace(blockRx(RULES_BEGIN, RULES_END), "").replace(/\n{3,}/g, "\n\n");
   return { file, before, after, summary: "remove hifz rules block" };
+}
+
+// ---------- lifecycle hooks (Claude-style shape, shared by Claude Code, Codex hooks.json and Gemini settings.json) ----------
+// { hooks: { <Event>: [ { matcher, hooks: [ { type: "command", command, timeout } ] } ] } }
+export interface HookSpec { event: string; command: string | null; matcher?: string; timeout?: number; extra?: Record<string, unknown> }
+
+/** Ensure exactly one hifz hook per event (ours = command matches `ours`); command null removes it. `legacy` hooks are dropped too. */
+export function lifecycleHooks(s: any, specs: HookSpec[], ours: RegExp, legacy?: RegExp): string | null {
+  const changes: string[] = [];
+  if (s.hooks !== undefined && (typeof s.hooks !== "object" || Array.isArray(s.hooks))) return null; // unknown shape: leave it alone
+  s.hooks ??= {};
+  for (const sp of specs) {
+    const groups: any[] = Array.isArray(s.hooks[sp.event]) ? s.hooks[sp.event] : [];
+    let present = false, removed = 0;
+    for (const g of groups) {
+      if (!Array.isArray(g?.hooks)) continue;
+      g.hooks = g.hooks.filter((h: any) => {
+        const cmd = String(h?.command ?? "");
+        if (sp.command && cmd === sp.command && !present) { present = true; return true; }
+        if (ours.test(cmd) || (sp.command && legacy?.test(cmd))) { removed++; return false; }
+        return true;
+      });
+    }
+    const kept = groups.filter((g) => !Array.isArray(g?.hooks) || g.hooks.length);
+    if (sp.command && !present)
+      kept.push({ ...(sp.matcher !== undefined ? { matcher: sp.matcher } : {}), hooks: [{ type: "command", command: sp.command, ...(sp.timeout ? { timeout: sp.timeout } : {}), ...sp.extra }] });
+    if (removed || (sp.command && !present)) {
+      changes.push(sp.command ? `${sp.event}${removed ? ` (replaced ${removed} old hook${removed > 1 ? "s" : ""})` : ""}` : `remove ${sp.event} hifz hook`);
+      if (kept.length) s.hooks[sp.event] = kept; else delete s.hooks[sp.event];
+    }
+  }
+  if (!Object.keys(s.hooks).length) delete s.hooks;
+  return changes.length ? `hooks: ${changes.join(", ")}` : null;
+}
+
+/** Cursor's flat shape: { version: 1, hooks: { <event>: [ { command } ] } } */
+export function flatHooks(s: any, event: string, command: string | null, ours: RegExp): string | null {
+  if (s.hooks !== undefined && (typeof s.hooks !== "object" || Array.isArray(s.hooks))) return null;
+  const list: any[] = Array.isArray(s.hooks?.[event]) ? s.hooks[event] : [];
+  const isOurs = (h: any) => ours.test(String(h?.command ?? ""));
+  const mine = list.filter(isOurs), want = command ? [{ command }] : [];
+  if (same(mine, want)) return null;
+  s.hooks ??= {};
+  s.version ??= 1;
+  const next = [...list.filter((h) => !isOurs(h)), ...want];
+  if (next.length) s.hooks[event] = next; else delete s.hooks[event];
+  if (!Object.keys(s.hooks).length) delete s.hooks;
+  return command ? `hooks: ${event}${mine.length ? " (replaced old hifz hook)" : ""}` : `remove ${event} hifz hook`;
+}
+
+/** A file hifz owns outright (e.g. an opencode plugin): write `content`, or delete it when null. */
+export function ownedFile(file: string, content: string | null, label: string): Edit {
+  const before = readText(file);
+  if (content === null) return { file, before, after: null, remove: true, summary: before === null ? `no ${label}` : `remove ${label}` };
+  return { file, before, after: content, summary: before === content ? `${label} already up to date` : `${before === null ? "add" : "update"} ${label}` };
 }

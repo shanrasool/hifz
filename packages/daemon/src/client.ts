@@ -18,6 +18,8 @@ export type RunCreate = Omit<RunRequest, "mode" | "headless" | "requestedBy"> & 
 
 // network-level failure (daemon gone), as opposed to an API error
 export class DaemonUnreachable extends Error {}
+// the daemon answered but rejected our token: it restarted with a new one, so re-read daemon.json and reconnect
+export class DaemonStale extends DaemonUnreachable {}
 
 export class HifzClient {
   constructor(readonly url: string, readonly token: string, private timeoutMs = 30_000) {}
@@ -51,6 +53,7 @@ export class HifzClient {
     }
     if (!res.ok) {
       const t = await res.text();
+      if (res.status === 401) throw new DaemonStale(`hifz daemon at ${this.url} rejected the token (it restarted)`);
       let msg = t, code: HifzError["code"] | undefined;
       try { const j = JSON.parse(t); msg = j.error ?? t; code = j.code; } catch {}
       throw new HifzError(code ?? CODE_OF[res.status] ?? "unavailable", msg || `HTTP ${res.status}`);
@@ -69,8 +72,10 @@ export class HifzClient {
   private id(x: string) { return encodeURIComponent(x); }
 
   // memory & search
+  shutdown() { return this.req<{ ok: boolean; pid: number }>("POST", "/v1/shutdown"); }
   health() { return this.req<{ ok: boolean; version: string; uptimeMs: number; counts: { memories: number; chunks: number; docs: number } }>("GET", "/v1/health"); }
-  scope(cwd: string) { return this.req<Scope>("GET", "/v1/scope" + this.qs({ cwd })); }
+  /** register = false: look up only (an unknown repo is not adopted as a project) */
+  scope(cwd: string, o: { register?: boolean } = {}) { return this.req<Scope>("GET", "/v1/scope" + this.qs({ cwd, ...(o.register === false ? { register: "0" } : {}) })); }
   search(q: string, o: SearchQuery = {}) { return this.req<SearchHit[]>("GET", "/v1/search" + this.qs({ q, ...o })); }
   memories(f: { project?: string; kind?: Kind; status?: Status; limit?: number } = {}) { return this.req<Memory[]>("GET", "/v1/memories" + this.qs(f)); }
   memory(id: string) { return this.req<Memory & { chain: MemoryRef[] }>("GET", `/v1/memories/${this.id(id)}`); }

@@ -6,8 +6,8 @@ import type { AgentAdapter, ProcInfo, RunRequest, SessionEvent, SessionSummary, 
 import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec, which } from "./base.ts";
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
-import { applyEdits, hasLegacyRules, hasRules, rulesInstall, rulesUninstall, tomlHasTable, tomlReplaceTable, tomlTable, type Edit } from "./wiring.ts";
-import { clip, headLines, isRealPrompt, jsonlFrom, memTool, mtime, parse, readText, summarizeInput, tailLines, textOf, mapYield } from "./util.ts";
+import { applyEdits, hasLegacyRules, hasRules, jsonEdit, lifecycleHooks, rulesInstall, rulesUninstall, tomlHasTable, tomlReplaceTable, tomlTable, type Edit } from "./wiring.ts";
+import { clip, headLines, hookCommand, readJson, isRealPrompt, eachLine, jsonlFrom, memTool, mtime, parse, readText, summarizeInput, tailLines, textOf, mapYield } from "./util.ts";
 
 const cleanPrompt = (t: string) => t.replace(/<\/?image[^>]*>/g, "").replace(/\s+/g, " ").trim();
 export const codexSessionId = (file: string) => basename(file, ".jsonl").replace(/^rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-/, "");
@@ -39,10 +39,12 @@ export function codexLineEvents(e: any, st: { model?: string; names: Map<string,
   return [];
 }
 
+const HOOK_RX = /\bhook codex-start\b/;
+
 export function codexAdapter(o: AdapterOpts = {}): AgentAdapter {
   const ctx = makeCtx(o);
   const root = join(ctx.home, ".codex");
-  const P = { config: join(root, "config.toml"), rules: join(root, "AGENTS.md"), sessions: join(root, "sessions"), archived: join(root, "archived_sessions"), index: join(root, "session_index.jsonl") };
+  const P = { config: join(root, "config.toml"), hooks: join(root, "hooks.json"), rules: join(root, "AGENTS.md"), sessions: join(root, "sessions"), archived: join(root, "archived_sessions"), index: join(root, "session_index.jsonl") };
   const permissionModes = [
     mode("default", "Default (config.toml sandbox + approval policy)", []),
     mode("plan", "Read-only sandbox", ["--sandbox", "read-only"]),
@@ -85,12 +87,12 @@ export function codexAdapter(o: AdapterOpts = {}): AgentAdapter {
     const s = summaries.get(file, () => {
       const sum = new Summarizer(), st = { names: new Map<string, string>() } as { model?: string; names: Map<string, string> };
       let cwd = "", id = codexSessionId(file), started = "";
-      for (const l of jsonlFrom(file).lines) {
+      eachLine(file, 0, (l) => {
         const e = parse(l);
         if (e?.type === "session_meta") { cwd ||= e.payload?.cwd ?? ""; id = e.payload?.id ?? id; started ||= e.payload?.timestamp ?? ""; }
         if (e?.type === "turn_context" && !cwd) cwd = e.payload?.cwd ?? "";
         for (const ev of codexLineEvents(e, st, ctx.home)) sum.add(ev);
-      }
+      });
       return sum.build("codex", id, cwd, ctx.scopeOf(cwd), { transcriptPath: file, ...(started ? { started } : {}) });
     });
     const title = titles.get(s.id);
@@ -104,6 +106,12 @@ export function codexAdapter(o: AdapterOpts = {}): AgentAdapter {
     return { file: P.config, before, after, summary: after === before ? "mcp_servers.hifz already up to date" : summary };
   }
 
+  // SessionStart prints the project brief as additionalContext. Codex skips new/changed hooks until the user trusts them (/hooks).
+  const hooksEdit = (mcpCommand: string[] | null): Edit => jsonEdit(P.hooks, (s) => lifecycleHooks(s, [
+    { event: "SessionStart", command: mcpCommand ? hookCommand(mcpCommand, "codex-start") : null, matcher: "startup|resume|clear|compact", timeout: 15,
+      extra: { statusMessage: "Loading hifz brief" } },
+  ], HOOK_RX));
+
   return {
     id: "codex",
     label: "Codex",
@@ -115,15 +123,17 @@ export function codexAdapter(o: AdapterOpts = {}): AgentAdapter {
       const details = [mcp ? `mcp: [mcp_servers.hifz] in ${P.config}` : `mcp: no [mcp_servers.hifz] in ${P.config}`];
       if (tomlHasTable(cfg, "mcp_servers.mem")) details.push("legacy mem MCP server still configured");
       if (hasLegacyRules(rules)) details.push(`legacy mem rules block in ${P.rules}`);
-      details.push("hooks: capture via transcript watcher (codex hooks.json not managed)");
-      return { mcp, rules: hasRules(rules), hooks: null, details };
+      const hooks = HOOK_RX.test(JSON.stringify(readJson(P.hooks)?.hooks?.SessionStart ?? []));
+      details.push(hooks ? `hooks: SessionStart brief in ${P.hooks} (trust it once with /hooks in Codex)` : `hooks: no hifz SessionStart hook in ${P.hooks}`);
+      details.push("capture: via transcript watcher");
+      return { mcp, rules: hasRules(rules), hooks, details };
     },
     async install({ dryRun, mcpCommand }) {
       const [command, ...args] = mcpCommand;
-      return applyEdits([tomlEdit(tomlTable("mcp_servers.hifz", { command, args }), "set [mcp_servers.hifz]"), rulesInstall(P.rules)], dryRun);
+      return applyEdits([tomlEdit(tomlTable("mcp_servers.hifz", { command, args }), "set [mcp_servers.hifz]"), rulesInstall(P.rules), hooksEdit(mcpCommand)], dryRun);
     },
     async uninstall({ dryRun }) {
-      return applyEdits([tomlEdit(null, "remove [mcp_servers.hifz]"), rulesUninstall(P.rules)], dryRun);
+      return applyEdits([tomlEdit(null, "remove [mcp_servers.hifz]"), rulesUninstall(P.rules), hooksEdit(null)], dryRun);
     },
     matchProcess: (p: ProcInfo) => matchAgent("codex", p),
     async liveInfo(p, cwd) {

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs
 import { tmpdir } from "os";
 import { join } from "path";
 import { createVault, migrateLegacy, openCore, type AgentAdapter, type HifzCore, type ModelChoice, type SessionEvent, type WriteResult } from "@hifz/core";
-import { createBrains, createEmbedder, extractCandidates, isAutoLesson, isLocalURL } from "@hifz/brains";
+import { BUILTIN_PROVIDER, createBrains, createEmbedder, createStaticEmbedder, extractCandidates, isAutoLesson, isLocalURL, NO_BRAIN, resolveChoice } from "@hifz/brains";
 import type { BrainRegistry, CaptureJob, CaptureResult } from "@hifz/daemon";
 import { factories, setFactories } from "./factories.ts";
 
@@ -13,8 +13,11 @@ type Task = "search" | "capture" | "embed";
 const savedChoices = (file: string): Partial<Record<Task, ModelChoice>> => existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 
 function embedder(core: HifzCore) {
-  const choice = savedChoices(join(core.config.home, "models.json")).embed ?? core.config.models.embed;
-  if (!choice?.model) return null;
+  const saved = savedChoices(join(core.config.home, "models.json")).embed ?? core.config.models.embed;
+  const choice = saved && resolveChoice("embed", saved, core.config.providers);
+  if (!choice?.provider) return null;
+  if (choice.provider === BUILTIN_PROVIDER) return createStaticEmbedder({ home: core.config.home, model: choice.model });
+  if (!choice.model) return null;
   try { return createEmbedder(choice, core.config.providers); } catch { return null; }
 }
 
@@ -26,7 +29,8 @@ function brainRegistry(core: HifzCore): BrainRegistry {
   return {
     list: () => brains,
     get: (id) => brains.find((b) => b.id === id),
-    choice: (t) => choices[t],
+    // "auto" resolves on every call, so installing an agent CLI later just works; unresolved stays "auto" (get() → undefined)
+    choice: (t) => resolveChoice(t, choices[t], core.config.providers) ?? choices[t],
     setChoice(t, c) { choices[t] = c; writeFileSync(file, JSON.stringify({ ...saved, [t]: c }, null, 2)); },
   };
 }
@@ -57,7 +61,7 @@ function captureWorker(d: { core: HifzCore; brains: BrainRegistry; adapters: Age
     if (transcript.length >= d.core.config.capture.minChars) {
       const choice = d.brains.choice("capture");
       const brain = d.brains.get(choice.provider);
-      if (!brain) throw new Error(`capture provider '${choice.provider}' not configured`);
+      if (!brain) throw new Error(choice.provider === "auto" ? NO_BRAIN : `capture provider '${choice.provider}' not configured`);
       const provider = d.core.config.providers.find((p) => p.id === choice.provider);
       const local = provider?.kind === "openai-compatible" && isLocalURL(provider.baseURL ?? "");
       const scope = d.core.scopeOf(job.cwd);

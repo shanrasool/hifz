@@ -230,7 +230,7 @@ export interface Alert {
 export const LESSON_TAG = "lesson";
 
 export interface WiringStatus { mcp: boolean; rules: boolean; hooks: boolean | null; details: string[] } // hooks null = agent has no hook system
-export interface WiringChange { file: string; action: "create" | "modify" | "none"; summary: string; backup?: string }
+export interface WiringChange { file: string; action: "create" | "modify" | "delete" | "none"; summary: string; backup?: string }
 
 export interface AgentInfo {
   id: AgentId;
@@ -317,7 +317,7 @@ export interface ProviderInfo { id: string; kind: ProviderKind; label: string; a
 export interface ChatMessage { role: "system" | "user" | "assistant"; content: string }
 
 export type AskEvent =
-  | { type: "status"; text: string } // e.g. "searching 'phoenix perps'"
+  | { type: "status"; text: string } // e.g. "searching 'postgres jobs'"
   | { type: "tool"; name: string; input: string }
   | { type: "delta"; text: string } // streamed answer text, citations inline as [m12] / [c34]
   | { type: "citations"; ids: string[] }

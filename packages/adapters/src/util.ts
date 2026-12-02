@@ -1,6 +1,7 @@
 // Small fs / text helpers shared by every adapter. Everything here is read-only.
 import { Database } from "bun:sqlite";
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "fs";
+import { isPathLike, runCapture, runnable } from "@hifz/core";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync } from "fs";
 
 /** map with an event-loop turn between items: summarizing a multi-MB transcript is synchronous, and the daemon must stay responsive */
 export async function mapYield<T, R>(xs: T[], f: (x: T) => R): Promise<R[]> {
@@ -49,14 +50,43 @@ export function headLines(p: string, n = 65536): string[] {
   } catch { return []; }
 }
 
+/**
+ * Calls `cb` for each complete (newline-terminated, non-empty) line from byte `from`, reading 1 MB at a time;
+ * returns the byte after the last complete line. Transcripts run to 100 MB: reading them whole spikes the daemon's
+ * memory, and the allocator keeps that peak long after the strings are gone.
+ */
+export function eachLine(p: string, from: number, cb: (line: string) => void, chunk = 1 << 20): number {
+  let fd: number;
+  try { fd = openSync(p, "r"); } catch { return Math.max(from, 0); }
+  try {
+    const sz = fstatSync(fd).size;
+    if (from >= sz) return Math.max(from, 0);
+    const buf = Buffer.allocUnsafe(chunk);
+    let pos = from, next = from, carry: Buffer[] = [];
+    while (pos < sz) {
+      const n = readSync(fd, buf, 0, Math.min(chunk, sz - pos), pos);
+      if (n <= 0) break;
+      let start = 0;
+      for (let i = buf.indexOf(0x0a); i >= 0 && i < n; i = buf.indexOf(0x0a, i + 1)) {
+        let line: string;
+        if (carry.length) { carry.push(buf.subarray(start, i)); line = Buffer.concat(carry).toString("utf8"); carry = []; }
+        else line = buf.toString("utf8", start, i);
+        if (line) cb(line);
+        start = i + 1;
+        next = pos + start;
+      }
+      if (start < n) carry.push(Buffer.from(buf.subarray(start, n))); // copy: buf is reused for the next chunk
+      pos += n;
+    }
+    return next;
+  } finally { closeSync(fd); }
+}
+
 /** Complete JSONL lines starting at byte `from`; returns the byte after the last complete line. */
 export function jsonlFrom(p: string, from = 0): { lines: string[]; next: number } {
-  const sz = fsize(p);
-  if (from >= sz) return { lines: [], next: Math.max(from, 0) };
-  const buf = Buffer.from(readRange(p, from, sz), "utf8");
-  const last = buf.lastIndexOf(0x0a);
-  if (last < 0) return { lines: [], next: from };
-  return { lines: buf.toString("utf8", 0, last).split("\n").filter(Boolean), next: from + last + 1 };
+  const lines: string[] = [];
+  const next = eachLine(p, from, (l) => lines.push(l));
+  return { lines, next };
 }
 
 export const textOf = (c: any): string => typeof c === "string" ? c
@@ -93,19 +123,22 @@ export function openRo(p: string): Database | null {
 export type Exec = (cmd: string, args: string[]) => string | Promise<string>;
 // async so a slow `--version` (gemini takes ~0.75s) never blocks the daemon's event loop
 export const execDefault: Exec = async (cmd, args) => {
-  const p = Bun.spawn([cmd, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { ...process.env, NO_COLOR: "1" } });
-  const t = setTimeout(() => { try { p.kill(); } catch {} }, 4000);
-  try {
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-    return out + "\n" + err;
-  } finally { clearTimeout(t); }
+  const { stdout, stderr } = await runCapture(runnable([cmd, ...args]), { timeoutMs: 4000, env: { ...process.env, NO_COLOR: "1" } });
+  return stdout + "\n" + stderr;
 };
 
 export const shellQuote = (a: string) => /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`;
+// hooks run through a POSIX shell everywhere (Claude Code on Windows uses Git Bash); forward slashes work there and in cmd
+// on Windows the shell may be cmd, PowerShell or Git Bash: forward slashes + double quotes work in all three for paths
+const hookArg = (a: string) => {
+  if (!isPathLike(a)) return shellQuote(a);
+  const p = a.replace(/\\/g, "/");
+  return process.platform === "win32" ? (/^[\w@%+=:,./-]+$/.test(p) ? p : `"${p}"`) : shellQuote(p);
+};
 /** Turn the MCP launcher (`... mcp`) into the matching hook command (`... hook <name>`). */
 export function hookCommand(mcpCommand: string[], hook: string): string {
   const base = mcpCommand[mcpCommand.length - 1] === "mcp" ? mcpCommand.slice(0, -1) : mcpCommand.length ? mcpCommand : ["hifz"];
-  return [...base, "hook", hook].map(shellQuote).join(" ");
+  return [...base, "hook", hook].map(hookArg).join(" ");
 }
 
 /** Claude-style cwd slug: every non-alphanumeric char becomes "-". */

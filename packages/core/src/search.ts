@@ -6,6 +6,7 @@ import { clip } from "./util.ts";
 
 export const MAX_LIMIT = 50;
 const RRF_K = 60;
+const MEMORY_WEIGHT = 2;
 const EMBED_BATCH = 32;
 
 export function ftsQuery(q: string, op: "AND" | "OR") {
@@ -95,7 +96,15 @@ export async function search(ctx: SearchCtx, q: string, opts: SearchOpts = {}): 
   let ranked = kw, digits = 2;
   if ((opts.mode ?? "hybrid") === "hybrid" && ctx.embedder && q.trim()) { // hybrid whenever an embedder is set
     const vec = await vectorHits(ctx, q, opts).catch(() => null); // embedder down → keyword only
-    if (vec?.length) { ranked = rrf([kw, vec]); digits = 4; }
+    if (vec?.length) {
+      // rank fusion drops score magnitudes, and with them the current-project boost: apply it again to the fused score.
+      // Memories are the curated part, weighted over raw doc chunks: otherwise any chunk that shows up in both lists
+      // outranks the best vector-only memory (1/61 + 1/90 > 1/61).
+      const boost = boostFor(opts.here ?? { project: "", area: "" });
+      ranked = rrf([kw, vec]).map((h) => ({ ...h, score: h.score * boost(h.hit.project, h.hit.area) * (h.hit.type === "memory" ? MEMORY_WEIGHT : 1) }))
+        .sort((a, b) => b.score - a.score);
+      digits = 4;
+    }
   }
   return dedupe(ranked, limit).map((h) => ({ ...h.hit, score: +h.score.toFixed(digits) }));
 }

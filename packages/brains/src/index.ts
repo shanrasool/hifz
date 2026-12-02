@@ -26,7 +26,9 @@ export { ClaudeBrain, CLAUDE_MODELS, CLAUDE_READ_TOOLS, claudeAskArgs, claudeCom
 export { OpencodeBrain, OPENCODE_READ_TOOLS, opencodeConfig, opencodeEventMapper, providerModels, splitModel } from "./opencode.ts";
 export { OpenAIBrain, MAX_STEPS, llamaServerCommand, v1Base, isOllama, isLocalURL } from "./openai.ts";
 export { createEmbedder, embedPrefix, QWEN3_QUERY } from "./embed.ts";
+export { BUILTIN_PROVIDER, STATIC_DEFAULT, WordPiece, createStaticEmbedder, ensureStaticModel, loadStaticModel, modelDir } from "./static.ts";
 export { extractCandidates, parseCandidates, buildCapturePrompt, redact, hasSecret, isAutoLesson, CAPTURE_SYSTEM, LESSON_SYSTEM, AUTO_LESSON_CONFIDENCE } from "./capture.ts";
 export { runBakeoff, deriveQueries } from "./bakeoff.ts";
 export { ASK_SYSTEM, parseCitations } from "./prompt.ts";
 export { runTool, TOOL_DEFS, retrieveContext } from "./tools.ts";
+export { resolveChoice, NO_BRAIN } from "./auto.ts";

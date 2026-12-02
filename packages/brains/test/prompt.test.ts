@@ -31,11 +31,11 @@ test("renderMessages flattens multi-turn chats", () => {
 test("tools run against the core with terse output", async () => {
   const core = fakeCore([mem("m1", "Use Bun for the daemon because of startup time.", { key: "runtime" }), mem("m2", "Deploy is manual", { kind: "todo" })]);
   expect(TOOL_DEFS.map((t) => t.function.name)).toEqual(["search", "get", "list", "brief"]);
-  expect(await runTool("search", { q: "bun" }, core)).toContain("[m1] decision runtime (ghost-ai, 2026-10-01): Use Bun");
+  expect(await runTool("search", { q: "bun" }, core)).toContain("[m1] decision runtime (acme-app, 2026-10-01): Use Bun");
   expect(await runTool("get", { id: "[m2]" }, core)).toContain("Deploy is manual");
   expect(await runTool("get", { id: "c7", around: 1 }, core)).toContain("run deploy.sh");
   expect(await runTool("get", { id: "zz" }, core)).toContain("ids look like");
-  expect(await runTool("list", { kind: "todo" }, core)).toBe("[m2] todo (ghost-ai, 2026-10-01): Deploy is manual");
-  expect(await runTool("brief", {}, core, "ghost-ai")).toBe("brief for ghost-ai");
+  expect(await runTool("list", { kind: "todo" }, core)).toBe("[m2] todo (acme-app, 2026-10-01): Deploy is manual");
+  expect(await runTool("brief", {}, core, "acme-app")).toBe("brief for acme-app");
   expect(await runTool("nope", {}, core)).toContain("unknown tool");
 });

@@ -19,8 +19,9 @@ describe("loadConfig", () => {
     expect(c.skipDirs).toEqual(DEFAULT_SKIP_DIRS);
     expect(c.skipDirs).toContain("node_modules");
     expect(c.daemon.port).toBe(4848);
-    expect(c.models.embed).toEqual({ provider: "ollama", model: "qwen3-embedding:0.6b" });
-    expect(c.models.search).toEqual({ provider: "opencode", model: "" });
+    expect(c.models.embed).toEqual({ provider: "builtin", model: "minishlab/potion-retrieval-32M" });
+    expect(c.models.search).toEqual({ provider: "auto", model: "" });
+    expect(c.models.capture).toEqual({ provider: "auto", model: "" });
     expect(c.providers.map((p) => p.id)).toEqual(["claude", "opencode", "ollama"]);
     expect(c.providers[2]).toMatchObject({ kind: "openai-compatible", baseURL: "http://127.0.0.1:11434/v1" });
     expect(c.delegation).toEqual({ maxDepth: 2, defaultMode: "default", autoRequiresApproval: true, allow: [] });
@@ -63,8 +64,8 @@ mode = "plan"
     expect(c.skipDirs).toEqual(["node_modules"]);
     expect(c.discovery).toEqual({ auto: true, roots: [join(homedir(), "work"), "/abs"], markers: [".git"] });
     expect(c.daemon.port).toBe(5000);
-    expect(c.models.capture).toEqual({ provider: "ollama", model: "qwen3:4b" });
-    expect(c.models.search.provider).toBe("opencode");
+    expect(c.models.capture).toEqual({ provider: "auto", model: "qwen3:4b" }); // deep merge keeps the default provider
+    expect(c.models.search.provider).toBe("auto");
     expect(c.projects.web).toEqual({ path: join(homedir(), "code/web"), exclude: ["old/**"] });
     expect(c.providers.map((p) => p.id)).toEqual(["claude", "opencode", "ollama", "minicpm"]);
     expect(c.providers[2]).toMatchObject({ kind: "openai-compatible", baseURL: "http://gpu:11434/v1", label: "Ollama" });
@@ -88,7 +89,7 @@ mode = "plan"
     const c = loadConfig(h);
     expect(c.providers.map((p) => p.id)).toEqual(["claude", "opencode", "ollama", "minicpm"]);
     expect(c.providers.find((p) => p.id === "minicpm")!.baseURL).toBe("http://127.0.0.1:8080/v1");
-    expect(c.projects["proof-of-war"].path).toBe(join(homedir(), "Documents/work/proof of war"));
+    expect(c.projects["space-game"].path).toBe(join(homedir(), "Documents/work/space game"));
     expect(c.skipDirs).toEqual(DEFAULT_SKIP_DIRS);
     expect(c.delegation.allow[0]).toMatchObject({ from: "claude", to: "codex", sameProject: true });
   });

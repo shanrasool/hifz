@@ -5,19 +5,19 @@ import type { Memory } from "../src/types.ts";
 
 const DOC_EXAMPLE = `---
 id: m195
-project: ghost-ai-pc
-area: perps
+project: acme-desktop
+area: jobs
 kind: decision
-key: phoenix-perps-wave-u
+key: postgres-jobs-wave-u
 status: active
-tags: [perps, phoenix]
+tags: [jobs, postgres]
 supersedes: m171
-links: [m199, "file:ghost-ai/privacy-wallet/docs/adr/0015-phoenix-perps.md", "commit:99c19a2"]
+links: [m199, "file:acme-app/acme-api/docs/adr/0015-postgres-jobs.md", "commit:99c19a2"]
 source: {agent: claude, via: mcp, session: 32ae4502-61e3-435c-b3af-fc5c00d48514}
 created: 2026-10-24T04:16:00Z
 updated: 2026-10-24T04:16:00Z
 ---
-Desktop perps move Imperial -> Phoenix (Wave U, spec first). Adopt privacy-wallet's Phoenix tooling too.
+Desktop jobs move Redis -> Postgres (Wave U, spec first). Adopt acme-api's Postgres tooling too.
 `;
 
 const mem = (o: Partial<Memory> = {}): Memory => ({
@@ -68,13 +68,13 @@ describe("frontmatter documents", () => {
   test("docs/vault.md example parses", () => {
     const m = parseMemoryFile(DOC_EXAMPLE);
     expect(m).toMatchObject({
-      id: "m195", project: "ghost-ai-pc", area: "perps", kind: "decision", key: "phoenix-perps-wave-u", status: "active",
-      tags: ["perps", "phoenix"], supersedes: "m171",
-      links: ["m199", "file:ghost-ai/privacy-wallet/docs/adr/0015-phoenix-perps.md", "commit:99c19a2"],
+      id: "m195", project: "acme-desktop", area: "jobs", kind: "decision", key: "postgres-jobs-wave-u", status: "active",
+      tags: ["jobs", "postgres"], supersedes: "m171",
+      links: ["m199", "file:acme-app/acme-api/docs/adr/0015-postgres-jobs.md", "commit:99c19a2"],
       source: { agent: "claude", via: "mcp", session: "32ae4502-61e3-435c-b3af-fc5c00d48514" },
       created: "2026-10-24T04:16:00Z", updated: "2026-10-24T04:16:00Z",
     });
-    expect(m.body).toBe("Desktop perps move Imperial -> Phoenix (Wave U, spec first). Adopt privacy-wallet's Phoenix tooling too.");
+    expect(m.body).toBe("Desktop jobs move Redis -> Postgres (Wave U, spec first). Adopt acme-api's Postgres tooling too.");
   });
 
   test("memory round-trips exactly", () => {

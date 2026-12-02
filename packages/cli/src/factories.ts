@@ -3,7 +3,7 @@
 import { join } from "path";
 import { HifzError } from "@hifz/core";
 import type { AgentAdapter, Embedder, HifzCore, ProcInfo } from "@hifz/core";
-import { psScan, type BrainRegistry, type CaptureJob, type CaptureResult } from "@hifz/daemon";
+import { psScan, type BrainRegistry, type HifzClient, type CaptureJob, type CaptureResult } from "@hifz/daemon";
 type CaptureFn = (job: CaptureJob) => Promise<void | CaptureResult>;
 
 export interface Factories {
@@ -15,9 +15,11 @@ export interface Factories {
     CaptureFn | undefined | Promise<CaptureFn | undefined>;
   // embedder for hybrid search (models.embed); null = keyword-only
   embedder(core: HifzCore): Embedder | null;
-  scanProcesses(): ProcInfo[];
+  scanProcesses(): ProcInfo[] | Promise<ProcInfo[]>;
   migrate(o: { from: string; dryRun: boolean; core: HifzCore }): unknown | Promise<unknown>;
   mcpCommand(): string[]; // how agents start `hifz mcp`
+  // start a detached daemon and return a client once it answers (null = didn't come up)
+  spawnDaemon(home: string, env: Record<string, string | undefined>): Promise<HifzClient | null>;
 }
 
 const notWired = (name: string) => (): never => {
@@ -25,6 +27,13 @@ const notWired = (name: string) => (): never => {
 };
 
 export const MAIN = join(import.meta.dir, "main.ts");
+
+// running as a `bun build --compile` binary: sources live in bun's virtual fs, the binary is process.execPath
+export const COMPILED = import.meta.dir.startsWith("/$bunfs") || /^[A-Za-z]:[\\/]~BUN/.test(import.meta.dir);
+
+// argv prefix that runs this same hifz again: the binary itself, or bun + main.ts from a checkout.
+// process.execPath is bun's versioned Cellar path on Homebrew, which breaks on upgrade; prefer the PATH shim.
+export const selfArgv = (): string[] => COMPILED ? [process.execPath] : [Bun.which("bun") ?? process.execPath, MAIN];
 
 export const factories: Factories = {
   openCore: notWired("openCore"),
@@ -34,8 +43,8 @@ export const factories: Factories = {
   embedder: () => null,
   scanProcesses: psScan,
   migrate: notWired("migrate"),
-  // process.execPath is bun's versioned Cellar path on Homebrew, which breaks on upgrade; prefer the PATH shim
-  mcpCommand: () => [Bun.which("bun") ?? process.execPath, MAIN, "mcp"],
+  mcpCommand: () => [...selfArgv(), "mcp"],
+  spawnDaemon: async (home, env) => (await (await import("./spawn.ts")).spawnDaemon({ home, env })).client,
 };
 
 export function setFactories(p: Partial<Factories>) { Object.assign(factories, p); }

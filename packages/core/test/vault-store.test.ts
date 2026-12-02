@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createVault, commitMessage, projectFolder, serializeMemory } from "../src/vault/index.ts";
 import type { Memory } from "../src/types.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "hifz-vault-")); dirs.push(d); return d; };
-afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+afterAll(() => dirs.forEach((d) => rmQuiet(d)));
 
 const git = (root: string, ...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: root }).stdout.toString().trim();
 const mem = (o: Partial<Memory> = {}): Memory => ({
@@ -78,7 +80,7 @@ describe("vault store", () => {
     expect(() => v.save([mem({ body: "  " })], "write")).toThrow();
     expect(v.read("../etc/passwd")).toBeNull();
     expect(projectFolder("*")).toBe("_global");
-    expect(projectFolder("ghost-ai.pc_2")).toBe("ghost-ai.pc_2");
+    expect(projectFolder("acme-app.pc_2")).toBe("acme-app.pc_2");
   });
 
   test("newId format and uniqueness", () => {
@@ -127,6 +129,25 @@ describe("vault store", () => {
     const v = createVault(root);
     v.save([mem()], "write");
     expect(git(root, "log", "-1", "--format=%s")).toBe("hifz: write m1 decision:k");
+  });
+
+  test("without git (HIFZ_VAULT_GIT=0) the vault is plain files", () => {
+    const prev = process.env.HIFZ_VAULT_GIT;
+    process.env.HIFZ_VAULT_GIT = "0";
+    try {
+      const root = join(tmp(), "vault");
+      const v = createVault(root);
+      v.save([mem()], "write");
+      v.save([mem({ body: "second", project: "other" })], "write");
+      expect(existsSync(join(root, ".git"))).toBe(false);
+      expect(existsSync(join(root, "proj", "m1.md"))).toBe(false); // moved with its project
+      expect(v.read("m1")?.body).toBe("second");
+      expect(v.all().map((m) => m.project)).toEqual(["other"]);
+      expect(v.changedSinceCommit()).toEqual([]);
+      v.commitPending("noop"); // no-op without git
+    } finally {
+      if (prev === undefined) delete process.env.HIFZ_VAULT_GIT; else process.env.HIFZ_VAULT_GIT = prev;
+    }
   });
 
   test("commitMessage formats", () => {

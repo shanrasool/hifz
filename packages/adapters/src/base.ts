@@ -1,8 +1,8 @@
 // Shared adapter scaffolding: options, binary detection, permission-mode → flag lookup, launch env.
 import { existsSync, realpathSync, statSync } from "fs";
-import { join } from "path";
+import { delimiter } from "path";
 import type { AgentId, LaunchSpec, PermissionMode, PermissionModeInfo, RunRequest, Scope } from "@hifz/core";
-import { HifzError } from "@hifz/core";
+import { findBin, HifzError, homeDir, joinPath, searchDirs } from "@hifz/core";
 import { execDefault, type Exec } from "./util.ts";
 
 export interface AdapterOpts {
@@ -17,11 +17,10 @@ export interface AdapterOpts {
 export interface Ctx { home: string; path: string; exec: Exec; bins: Partial<Record<AgentId, string>>; scopeOf: (cwd: string) => Scope; knownDirs: () => string[] }
 
 export function makeCtx(o: AdapterOpts = {}): Ctx {
-  const home = o.home ?? process.env.HOME ?? "";
-  const extra = [join(home, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", join(home, ".bun/bin")];
+  const home = o.home ?? homeDir();
   return {
     home,
-    path: o.path ?? [process.env.PATH ?? "", ...extra].filter(Boolean).join(":"),
+    path: o.path ?? joinPath(searchDirs(process.env, home)),
     exec: o.exec ?? execDefault,
     bins: o.bins ?? {},
     scopeOf: o.scopeOf ?? (() => ({ project: "", area: "" })),
@@ -30,11 +29,7 @@ export function makeCtx(o: AdapterOpts = {}): Ctx {
 }
 
 export function which(ctx: Ctx, names: string[]): string | undefined {
-  for (const n of names) {
-    if (n.includes("/")) { if (existsSync(n)) return n; continue; }
-    for (const d of ctx.path.split(":")) if (d && existsSync(join(d, n))) return join(d, n);
-  }
-  return undefined;
+  return findBin(names, ctx.path.split(delimiter));
 }
 
 /** `<bin> --version`, first version-looking token of the output. Cached until the resolved binary changes

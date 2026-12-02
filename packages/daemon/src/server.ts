@@ -47,7 +47,21 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const token = randomBytes(32).toString("hex");
   const started = Date.now();
   const state = new StateDb(join(home, "state.db"));
-  const scopeOf = (cwd: string): Scope => { try { return cwd ? core.scopeOf(cwd) : { project: "", area: "" }; } catch { return { project: "", area: "" }; } };
+  const lookup = (cwd: string): Scope => { try { return cwd ? core.scopeOf(cwd) : { project: "", area: "" }; } catch { return { project: "", area: "" }; } };
+  // a repo an agent works in (or writes from) becomes a project the first time we see it: registered, then indexed in the background
+  const scopeOf = (cwd: string): Scope => {
+    const s = lookup(cwd);
+    if (s.project || !cwd || !core.config.discovery.auto) return s;
+    let p: { name: string } | null = null;
+    try { p = core.registerCwd?.(cwd) ?? null; } catch {}
+    if (!p) return s;
+    const name = p.name;
+    setTimeout(() => {
+      if (stopping) return;
+      try { core.reindex({ project: name }); emit({ type: "index.progress", phase: "docs", done: 1, total: 1 }); scheduleEmbed(); } catch {}
+    }, 0);
+    return lookup(cwd);
+  };
   let server: Server<unknown>;
   const emit = (e: HifzEvent) => { try { server?.publish("events", JSON.stringify(e)); } catch {} };
 
@@ -152,7 +166,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     if (!b?.q || typeof b.q !== "string") throw new HifzError("bad_input", "q required");
     const choice = b.model?.provider ? b.model : brains.choice("search");
     const brain = brains.get(choice.provider);
-    if (!brain) throw new HifzError("bad_input", `unknown provider '${choice.provider}'`);
+    if (!brain) throw new HifzError(choice.provider === "auto" ? "unavailable" : "bad_input", choice.provider === "auto"
+      ? "no LLM available for hifz_ask: install the claude or opencode CLI, or set [models.search] in config.toml"
+      : `unknown provider '${choice.provider}'`);
     const ac = new AbortController();
     c.req.signal.addEventListener("abort", () => ac.abort());
     const here = b.cwd ? scopeOf(b.cwd) : b.project ? { project: b.project, area: "" } : undefined;
@@ -197,7 +213,12 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const routes: [string, string, Handler][] = [
     // memory & search
     ["GET", "/v1/health", () => ({ ok: true, version: VERSION, uptimeMs: Date.now() - started, counts: memoryCounts() })],
-    ["GET", "/v1/scope", ({ q }) => scopeOf(q.get("cwd") ?? "")],
+    ["POST", "/v1/shutdown", () => {
+      if (!opts.onShutdown) throw new HifzError("unavailable", "this daemon can't be stopped over the API");
+      setTimeout(opts.onShutdown, 20); // answer first
+      return { ok: true, pid: process.pid };
+    }],
+    ["GET", "/v1/scope", ({ q }) => (q.get("register") === "0" ? lookup : scopeOf)(q.get("cwd") ?? "")],
     ["GET", "/v1/search", ({ q }) => {
       const mode = q.get("mode");
       if (mode && mode !== "keyword" && mode !== "hybrid") throw new HifzError("bad_input", "mode: keyword|hybrid");
@@ -304,8 +325,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       const task = p.task as ModelTask;
       if (!MODEL_TASKS.includes(task)) throw new HifzError("bad_input", `task: ${MODEL_TASKS.join("|")}`);
       const b = await body();
-      if (typeof b?.provider !== "string" || typeof b?.model !== "string" || !b.model) throw new HifzError("bad_input", "{provider, model} required");
-      if (!brains.get(b.provider)) throw new HifzError("bad_input", `unknown provider '${b.provider}'`);
+      const auto = b?.provider === "auto";
+      if (typeof b?.provider !== "string" || typeof b?.model !== "string" || (!b.model && !auto)) throw new HifzError("bad_input", "{provider, model} required");
+      if (!auto && !brains.get(b.provider)) throw new HifzError("bad_input", `unknown provider '${b.provider}'`);
       brains.setChoice(task, { provider: b.provider, model: b.model });
       return brains.choice(task);
     }],
@@ -341,9 +363,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   let okHost = new Set<string>();
   const localOrigin = (o: string) => okHost.has(o.replace(/^https?:\/\//, "")) || /^(tauri:\/\/localhost|https?:\/\/tauri\.localhost)$/.test(o);
 
-  server = Bun.serve({
+  const serve = (port: number) => Bun.serve({
     hostname: "127.0.0.1",
-    port: opts.port ?? core.config.daemon?.port ?? 4848,
+    port,
     idleTimeout: 255,
     maxRequestBodySize: 8 << 20,
     async fetch(req, srv) {
@@ -388,6 +410,13 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       close(ws: ServerWebSocket<unknown>) { ws.unsubscribe("events"); },
     },
   });
+  const wanted = opts.port ?? core.config.daemon?.port ?? 4848;
+  try { server = serve(wanted); } catch (e) {
+    // the default port is taken (another HIFZ_HOME's daemon, some other app): any free port works, clients read daemon.json.
+    // An explicitly requested port (--port) stays an error.
+    if (opts.port !== undefined) throw e;
+    server = serve(0);
+  }
   const port = server.port!;
   okHost = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 

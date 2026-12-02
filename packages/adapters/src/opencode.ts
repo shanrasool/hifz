@@ -7,7 +7,7 @@ import type { AgentAdapter, LiveSession, ProcInfo, RunRequest, SessionEvent, Ses
 import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec, which } from "./base.ts";
 import { matchAgent } from "./procs.ts";
 import { filterSessions } from "./summary.ts";
-import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, rulesInstall, rulesUninstall, setEntry } from "./wiring.ts";
+import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, ownedFile, rulesInstall, rulesUninstall, setEntry } from "./wiring.ts";
 import { clip, iso, memTool, openRo, parse, readJson, readText, summarizeInput, writtenId, mapYield } from "./util.ts";
 
 const modelOf = (m: any): string => {
@@ -42,12 +42,47 @@ export function opencodeEvents(rows: { msg: string; data: string; t: number; u?:
   return { events, done };
 }
 
+export const PLUGIN_MARK = "hifz-brief-plugin";
+
+/** opencode has no session-start hook: this plugin appends the project brief to the system prompt (fetched once per
+ * directory, refreshed every 10 minutes) via experimental.chat.system.transform. */
+export function opencodePlugin(mcpCommand: string[]): string {
+  const base = mcpCommand[mcpCommand.length - 1] === "mcp" ? mcpCommand.slice(0, -1) : mcpCommand;
+  return `// ${PLUGIN_MARK}: written by \`hifz init\`; \`hifz init --uninstall\` (or deleting this file) removes it.
+const HIFZ = ${JSON.stringify(base)};
+const TTL = 10 * 60 * 1000;
+const cache = new Map();
+
+async function brief(dir) {
+  const hit = cache.get(dir);
+  if (hit && Date.now() - hit.at < TTL) return hit.text;
+  let text = "";
+  try {
+    const p = Bun.spawn([...HIFZ, "hook", "opencode-start", "--cwd", dir], { stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
+    const timer = setTimeout(() => p.kill(), 15000);
+    text = (await new Response(p.stdout).text()).trim();
+    clearTimeout(timer);
+  } catch {}
+  cache.set(dir, { at: Date.now(), text });
+  return text;
+}
+
+export const HifzBrief = async ({ directory }) => ({
+  "experimental.chat.system.transform": async (_input, output) => {
+    const text = await brief(directory);
+    if (text && Array.isArray(output?.system)) output.system.push(text);
+  },
+});
+`;
+}
+
 export function opencodeAdapter(o: AdapterOpts = {}): AgentAdapter {
   const ctx = makeCtx(o);
   const cfgDir = join(ctx.home, ".config/opencode");
   const P = {
     config: existsSync(join(cfgDir, "opencode.jsonc")) && !existsSync(join(cfgDir, "opencode.json")) ? join(cfgDir, "opencode.jsonc") : join(cfgDir, "opencode.json"),
     rules: join(cfgDir, "AGENTS.md"),
+    plugin: join(cfgDir, "plugin", "hifz.js"),
     db: join(ctx.home, ".local/share/opencode/opencode.db"),
   };
   const permissionModes = [
@@ -97,17 +132,20 @@ export function opencodeAdapter(o: AdapterOpts = {}): AgentAdapter {
       const details = [mcp ? `mcp: hifz in ${P.config}` : `mcp: no enabled hifz server in ${P.config}`];
       if (cfg?.mcp?.mem) details.push("legacy mem MCP server still configured");
       if (hasLegacyRules(rules)) details.push(`legacy mem rules block in ${P.rules}`);
-      details.push("hooks: capture via session store watcher (no plugin installed)");
-      return { mcp, rules: hasRules(rules), hooks: null, details };
+      const hooks = (readText(P.plugin) ?? "").includes(PLUGIN_MARK);
+      details.push(hooks ? `hooks: session brief plugin ${P.plugin}` : `hooks: no hifz plugin at ${P.plugin}`);
+      details.push("capture: via session store watcher");
+      return { mcp, rules: hasRules(rules), hooks, details };
     },
     async install({ dryRun, mcpCommand }) {
       return applyEdits([
         jsonEdit(P.config, (j) => { j.$schema ??= "https://opencode.ai/config.json"; return setEntry(j, "mcp", "hifz", { type: "local", command: mcpCommand, enabled: true }, "mcp.hifz"); }),
         rulesInstall(P.rules),
+        ownedFile(P.plugin, opencodePlugin(mcpCommand), "hifz brief plugin"),
       ], dryRun);
     },
     async uninstall({ dryRun }) {
-      return applyEdits([jsonEdit(P.config, (j) => deleteEntry(j, "mcp", "hifz", "mcp.hifz")), rulesUninstall(P.rules)], dryRun);
+      return applyEdits([jsonEdit(P.config, (j) => deleteEntry(j, "mcp", "hifz", "mcp.hifz")), rulesUninstall(P.rules), ownedFile(P.plugin, null, "hifz brief plugin")], dryRun);
     },
     matchProcess: (p: ProcInfo) => matchAgent("opencode", p),
     async liveInfo(p, cwd) {

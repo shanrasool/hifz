@@ -7,8 +7,8 @@ import type { AgentAdapter, ProcInfo, RunRequest, SessionEvent, SessionSummary, 
 import { type AdapterOpts, type Ctx, detectBin, makeCtx, mode, modeFlags, spec, which } from "./base.ts";
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
-import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, rulesInstall, rulesUninstall, setEntry } from "./wiring.ts";
-import { clip, isoOf, memTool, mtime, readJson, readText, summarizeInput, mapYield } from "./util.ts";
+import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, lifecycleHooks, rulesInstall, rulesUninstall, setEntry } from "./wiring.ts";
+import { clip, hookCommand, isoOf, memTool, mtime, readJson, readText, summarizeInput, mapYield } from "./util.ts";
 
 export const geminiHash = (cwd: string) => createHash("sha256").update(cwd).digest("hex");
 
@@ -61,6 +61,13 @@ function hashResolver(ctx: Ctx) {
   };
 }
 
+const HOOK_RX = /\bhook gemini-start\b/;
+// SessionStart (startup, resume, clear) → brief as hookSpecificOutput.additionalContext. Gemini's timeout is in ms.
+const startHook = (j: any, mcpCommand: string[] | null) => lifecycleHooks(j, [
+  { event: "SessionStart", command: mcpCommand ? hookCommand(mcpCommand, "gemini-start") : null, matcher: "", timeout: 15000, extra: { name: "hifz-brief" } },
+], HOOK_RX);
+const join2 = (a: string | null, b: string | null) => (a && b ? `${a}; ${b}` : a ?? b);
+
 export function geminiAdapter(o: AdapterOpts = {}): AgentAdapter {
   const ctx = makeCtx(o);
   const root = join(ctx.home, ".gemini");
@@ -111,14 +118,17 @@ export function geminiAdapter(o: AdapterOpts = {}): AgentAdapter {
       if (s?.mcpServers?.mem) details.push("legacy mem MCP server still configured");
       if (hasLegacyRules(rules)) details.push(`legacy mem rules block in ${P.rules}`);
       details.push(`rules file ${P.rules} is shared with Antigravity (agy)`);
-      return { mcp, rules: hasRules(rules), hooks: null, details };
+      const hooks = HOOK_RX.test(JSON.stringify(s?.hooks?.SessionStart ?? []));
+      details.push(hooks ? `hooks: SessionStart brief in ${P.settings}` : `hooks: no hifz SessionStart hook in ${P.settings}`);
+      return { mcp, rules: hasRules(rules), hooks, details };
     },
     async install({ dryRun, mcpCommand }) {
       const [command, ...args] = mcpCommand;
-      return applyEdits([jsonEdit(P.settings, (j) => setEntry(j, "mcpServers", "hifz", { command, args }, "mcpServers.hifz")), rulesInstall(P.rules)], dryRun);
+      return applyEdits([jsonEdit(P.settings, (j) => join2(setEntry(j, "mcpServers", "hifz", { command, args }, "mcpServers.hifz"), startHook(j, mcpCommand))),
+        rulesInstall(P.rules)], dryRun);
     },
     async uninstall({ dryRun }) {
-      return applyEdits([jsonEdit(P.settings, (j) => deleteEntry(j, "mcpServers", "hifz", "mcpServers.hifz")), rulesUninstall(P.rules)], dryRun);
+      return applyEdits([jsonEdit(P.settings, (j) => join2(deleteEntry(j, "mcpServers", "hifz", "mcpServers.hifz"), startHook(j, null))), rulesUninstall(P.rules)], dryRun);
     },
     matchProcess: (p: ProcInfo) => matchAgent("gemini", p),
     async liveInfo(_p, cwd) {

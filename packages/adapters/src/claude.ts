@@ -6,8 +6,8 @@ import type { AgentAdapter, LiveSession, ProcInfo, RunRequest, SessionEvent, Ses
 import { type AdapterOpts, detectBin, makeCtx, mode, modeFlags, positional, spec, which } from "./base.ts";
 import { matchAgent } from "./procs.ts";
 import { FileCache, Summarizer, filterSessions } from "./summary.ts";
-import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, rulesInstall, rulesUninstall, setEntry, type Edit } from "./wiring.ts";
-import { claudeSlug, clip, hookCommand, isRealPrompt, jsonlFrom, memTool, mtime, parse, readJson, readText, summarizeInput, tailLines, textOf, mapYield } from "./util.ts";
+import { applyEdits, deleteEntry, hasLegacyRules, hasRules, jsonEdit, lifecycleHooks, rulesInstall, rulesUninstall, setEntry, type Edit } from "./wiring.ts";
+import { claudeSlug, clip, hookCommand, isRealPrompt, eachLine, jsonlFrom, memTool, mtime, parse, readJson, readText, summarizeInput, tailLines, textOf, mapYield } from "./util.ts";
 
 const HIFZ_HOOK_RX = /\bhook claude-(start|stop)\b/;
 const LEGACY_HOOK_RX = /mem\.ts hook-(start|stop)\b/;
@@ -61,13 +61,13 @@ export function claudeAdapter(o: AdapterOpts = {}): AgentAdapter {
     return summaries.get(file, () => {
       const sum = new Summarizer(), names = new Map<string, string>();
       let cwd = "", aiTitle = "";
-      for (const l of jsonlFrom(file).lines) {
+      eachLine(file, 0, (l) => {
         const e = parse(l);
-        if (!e) continue;
+        if (!e) return;
         if (!cwd && typeof e.cwd === "string" && !e.isSidechain) cwd = e.cwd;
         if (e.type === "ai-title" && e.aiTitle) aiTitle = e.aiTitle;
         for (const ev of claudeLineEvents(e, names, ctx.home)) sum.add(ev);
-      }
+      });
       return sum.build("claude", basename(file, ".jsonl"), cwd, ctx.scopeOf(cwd), { transcriptPath: file, ...(aiTitle ? { title: clip(aiTitle, 120) } : {}) });
     });
   }
@@ -118,32 +118,11 @@ export function claudeAdapter(o: AdapterOpts = {}): AgentAdapter {
   });
 
   function hooksEdit(mcpCommand: string[] | null): Edit {
-    return jsonEdit(P.settings, (s) => {
-      const changes: string[] = [];
-      s.hooks ??= {};
-      for (const [event, hook, matcher] of [["SessionStart", "claude-start", "startup|resume|clear|compact"], ["Stop", "claude-stop", ""]] as const) {
-        const groups: any[] = Array.isArray(s.hooks[event]) ? s.hooks[event] : [];
-        const want = mcpCommand ? hookCommand(mcpCommand, hook) : null;
-        let present = false, removed = 0;
-        for (const g of groups) {
-          if (!Array.isArray(g?.hooks)) continue;
-          g.hooks = g.hooks.filter((h: any) => {
-            const cmd = String(h?.command ?? "");
-            if (want && cmd === want && !present) { present = true; return true; }
-            if (HIFZ_HOOK_RX.test(cmd) || (mcpCommand && LEGACY_HOOK_RX.test(cmd))) { removed++; return false; }
-            return true;
-          });
-        }
-        const kept = groups.filter((g) => !Array.isArray(g?.hooks) || g.hooks.length);
-        if (want && !present) kept.push({ matcher, hooks: [{ type: "command", command: want, timeout: 10 }] });
-        if (removed || (want && !present)) {
-          changes.push(want ? `${event} → ${hook}${removed ? ` (replaced ${removed} old hook${removed > 1 ? "s" : ""})` : ""}` : `remove ${event} hifz hook`);
-          if (kept.length) s.hooks[event] = kept; else delete s.hooks[event];
-        }
-      }
-      if (!Object.keys(s.hooks).length) delete s.hooks;
-      return changes.length ? `hooks: ${changes.join(", ")}` : null;
-    });
+    const cmd = (h: string) => (mcpCommand ? hookCommand(mcpCommand, h) : null);
+    return jsonEdit(P.settings, (s) => lifecycleHooks(s, [
+      { event: "SessionStart", command: cmd("claude-start"), matcher: "startup|resume|clear|compact", timeout: 10 },
+      { event: "Stop", command: cmd("claude-stop"), matcher: "", timeout: 10 },
+    ], HIFZ_HOOK_RX, LEGACY_HOOK_RX));
   }
 
   return {

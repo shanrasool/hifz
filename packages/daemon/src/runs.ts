@@ -2,7 +2,8 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { Subprocess } from "bun";
-import { HifzError } from "@hifz/core";
+import { isAbsolute } from "path";
+import { HifzError, runnable } from "@hifz/core";
 import type { AgentAdapter, AgentId, HifzConfig, HifzEvent, LaunchSpec, PermissionMode, Run, RunRequest, RunStatus, Scope } from "@hifz/core";
 import type { StateDb } from "./state.ts";
 import { now, rid } from "./util.ts";
@@ -45,7 +46,7 @@ export class RunManager {
     const adapter = this.d.adapters.get(agent);
     if (!adapter) throw new HifzError("bad_input", `unknown agent '${agent}'; have ${[...this.d.adapters.keys()].join("|") || "none"}`);
     if (typeof body.prompt !== "string") throw new HifzError("bad_input", "prompt (string) required");
-    if (typeof body.cwd !== "string" || !body.cwd.startsWith("/") || !existsSync(body.cwd)) throw new HifzError("bad_input", "cwd must be an existing absolute path");
+    if (typeof body.cwd !== "string" || !isAbsolute(body.cwd) || !existsSync(body.cwd)) throw new HifzError("bad_input", "cwd must be an existing absolute path");
     const mode: PermissionMode = body.mode ?? cfg.defaultMode;
     if (!MODES.includes(mode)) throw new HifzError("bad_input", `mode: ${MODES.join("|")}`);
     const modeInfo = adapter.permissionModes.find((m) => m.mode === mode);
@@ -168,10 +169,10 @@ export class RunManager {
     let spec: LaunchSpec, proc: Subprocess<any, "pipe", "pipe">;
     try {
       spec = this.spec(r);
-      proc = Bun.spawn([spec.cmd, ...spec.args], {
+      proc = Bun.spawn(runnable([spec.cmd, ...spec.args]), {
         cwd: spec.cwd || r.req.cwd, env: { ...process.env, ...spec.env } as Record<string, string>,
-        stdin: spec.stdinPrompt != null ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe",
-      }) as Subprocess<any, "pipe", "pipe">;
+        stdin: spec.stdinPrompt != null ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true,
+      } as any) as Subprocess<any, "pipe", "pipe">;
     } catch (e: any) {
       appendFileSync(r.outputPath, `hifz: launch failed: ${e?.message ?? e}\n`);
       return this.update(r, { status: "failed", ended: now() });

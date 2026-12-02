@@ -8,3 +8,4 @@ app/src-tauri/gen/
 tasks/legacy/
 tasks/logs/
 tasks/
+*.bun-build

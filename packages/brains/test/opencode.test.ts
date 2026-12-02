@@ -8,18 +8,18 @@ const EVENTS = [
   { type: "server.connected", properties: {} },
   { type: "session.status", properties: { sessionID: S, status: { type: "busy" } } },
   { type: "message.updated", properties: { sessionID: S, info: { id: "u1", sessionID: S, role: "user" } } },
-  { type: "message.part.updated", properties: { sessionID: S, part: { id: "p0", sessionID: S, messageID: "u1", type: "text", text: "how do perps work?" } } },
+  { type: "message.part.updated", properties: { sessionID: S, part: { id: "p0", sessionID: S, messageID: "u1", type: "text", text: "how do jobs work?" } } },
   { type: "message.updated", properties: { sessionID: S, info: { id: "a1", sessionID: S, role: "assistant" } } },
   { type: "message.part.updated", properties: { sessionID: S, part: { id: "r1", sessionID: S, messageID: "a1", type: "reasoning", text: "" } } },
   { type: "message.part.delta", properties: { sessionID: S, messageID: "a1", partID: "r1", field: "text", delta: "thinking hard" } },
   { type: "message.part.updated", properties: { sessionID: S, part: { id: "t1", sessionID: S, messageID: "a1", type: "tool", callID: "c1", tool: "hifz_hifz_search", state: { status: "pending", input: {}, raw: "" } } } },
-  { type: "message.part.updated", properties: { sessionID: S, part: { id: "t1", sessionID: S, messageID: "a1", type: "tool", callID: "c1", tool: "hifz_hifz_search", state: { status: "running", input: { q: "phoenix perps" }, time: { start: 1 } } } } },
-  { type: "message.part.updated", properties: { sessionID: S, part: { id: "t1", sessionID: S, messageID: "a1", type: "tool", callID: "c1", tool: "hifz_hifz_search", state: { status: "completed", input: { q: "phoenix perps" }, output: "[m12] ..." } } } },
+  { type: "message.part.updated", properties: { sessionID: S, part: { id: "t1", sessionID: S, messageID: "a1", type: "tool", callID: "c1", tool: "hifz_hifz_search", state: { status: "running", input: { q: "postgres jobs" }, time: { start: 1 } } } } },
+  { type: "message.part.updated", properties: { sessionID: S, part: { id: "t1", sessionID: S, messageID: "a1", type: "tool", callID: "c1", tool: "hifz_hifz_search", state: { status: "completed", input: { q: "postgres jobs" }, output: "[m12] ..." } } } },
   { type: "message.part.updated", properties: { sessionID: "other", part: { id: "x", sessionID: "other", messageID: "zz", type: "text", text: "noise" } } },
   { type: "message.part.updated", properties: { sessionID: S, part: { id: "x1", sessionID: S, messageID: "a1", type: "text", text: "" } } },
-  { type: "message.part.delta", properties: { sessionID: S, messageID: "a1", partID: "x1", field: "text", delta: "Perps go via Phoenix " } },
+  { type: "message.part.delta", properties: { sessionID: S, messageID: "a1", partID: "x1", field: "text", delta: "Jobs go via Postgres " } },
   { type: "message.part.delta", properties: { sessionID: S, messageID: "a1", partID: "x1", field: "text", delta: "[m12]." } },
-  { type: "message.part.updated", properties: { sessionID: S, part: { id: "x1", sessionID: S, messageID: "a1", type: "text", text: "Perps go via Phoenix [m12]. See [c34]." } } },
+  { type: "message.part.updated", properties: { sessionID: S, part: { id: "x1", sessionID: S, messageID: "a1", type: "text", text: "Jobs go via Postgres [m12]. See [c34]." } } },
   { type: "session.status", properties: { sessionID: S, status: { type: "idle" } } },
   { type: "session.idle", properties: { sessionID: S } },
 ];
@@ -28,13 +28,13 @@ test("event mapper: skips user text, reasoning, other sessions; dedupes tools; f
   const m = opencodeEventMapper(S);
   const evs = EVENTS.flatMap((e) => m.map(e));
   expect(evs).toEqual([
-    { type: "tool", name: "search", input: '{"q":"phoenix perps"}' },
-    { type: "status", text: "searching 'phoenix perps'" },
-    { type: "delta", text: "Perps go via Phoenix " },
+    { type: "tool", name: "search", input: '{"q":"postgres jobs"}' },
+    { type: "status", text: "searching 'postgres jobs'" },
+    { type: "delta", text: "Jobs go via Postgres " },
     { type: "delta", text: "[m12]." },
     { type: "delta", text: " See [c34]." },
     { type: "citations", ids: ["m12", "c34"] },
-    { type: "done", text: "Perps go via Phoenix [m12]. See [c34].", ms: expect.any(Number) },
+    { type: "done", text: "Jobs go via Postgres [m12]. See [c34].", ms: expect.any(Number) },
   ]);
   expect(m.done).toBe(true);
 });
@@ -134,8 +134,8 @@ test("OpencodeBrain spawns serve once with injected MCP, runs one session per as
   const info = await b.info();
   expect(info.available).toBe(true);
   expect(info.models[0].id).toBe("opencode/big-pickle");
-  const evs = await collect(b.ask({ q: "how do perps work?", model: "anthropic/claude-sonnet-5-5" }, { core: fakeCore([]), mcpCommand: ["hifz", "mcp"] }));
-  expect(evs.at(-1)).toMatchObject({ type: "done", text: "Perps go via Phoenix [m12]. See [c34]." });
+  const evs = await collect(b.ask({ q: "how do jobs work?", model: "anthropic/claude-sonnet-5-5" }, { core: fakeCore([]), mcpCommand: ["hifz", "mcp"] }));
+  expect(evs.at(-1)).toMatchObject({ type: "done", text: "Jobs go via Postgres [m12]. See [c34]." });
   expect(f.spawned.length).toBe(1);
   expect(f.spawned[0].cmd).toEqual(["opencode", "serve", "--hostname=127.0.0.1", "--port=0"]);
   expect(JSON.parse(f.spawned[0].env.OPENCODE_CONFIG_CONTENT).mcp.hifz.command).toEqual(["hifz", "mcp"]);

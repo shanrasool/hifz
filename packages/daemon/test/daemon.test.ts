@@ -5,6 +5,8 @@ import { join } from "path";
 import type { HifzEvent, ProcInfo, Run } from "@hifz/core";
 import { HifzClient, startDaemon, type CaptureJob, type DaemonHandle } from "../src/index.ts";
 import { fakeAdapter, fakeBrains, fakeCore } from "./fakes.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });
@@ -22,7 +24,7 @@ async function setup(o: { delegation?: any; capture?: (j: CaptureJob) => Promise
   const events: HifzEvent[] = [];
   const ws = client.events((e) => events.push(e));
   await new Promise((r) => (ws.onopen = r));
-  cleanups.push(async () => { ws.close(); await d.stop(); rmSync(home, { recursive: true, force: true }); });
+  cleanups.push(async () => { ws.close(); await d.stop(); rmQuiet(home); });
   return { home, proj, core, adapter, brains, d, client, events };
 }
 
@@ -44,7 +46,7 @@ describe("daemon", () => {
     expect(info.token).toBe(d.token);
     expect(info.token).toMatch(/^[0-9a-f]{64}$/);
     expect(info.port).toBe(d.port);
-    expect(statSync(p).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(p).mode & 0o777).toBe(0o600); // no POSIX modes on Windows
     expect(await HifzClient.connect(home)).not.toBeNull();
     await d.stop();
     expect(existsSync(p)).toBe(false);
@@ -227,7 +229,7 @@ describe("daemon", () => {
     const r = await client.createRun({ agent: "claude", prompt: "i", cwd: proj, headless: false, requestedBy: "ui" });
     expect(r.status).toBe("starting");
     const spec = await client.launchSpec(r.id);
-    expect(spec.cmd).toBe("/bin/echo");
+    expect(spec.cmd).toBe(process.execPath);
     expect(spec.env.HIFZ_RUN_PARENT).toBe(r.id);
     await expect(client.attach(r.id, {} as any)).rejects.toMatchObject({ code: "bad_input" });
     const a = await client.attach(r.id, { terminalId: "t1", pid: 4242 });
@@ -236,7 +238,7 @@ describe("daemon", () => {
   });
 
   test("stop kills a long headless run", async () => {
-    const adapter = fakeAdapter({ launch: (req) => ({ cmd: "/bin/sleep", args: ["30"], env: {}, cwd: req.cwd }) });
+    const adapter = fakeAdapter({ launch: (req) => ({ cmd: process.execPath, args: ["-e", "await Bun.sleep(30000)"], env: {}, cwd: req.cwd }) });
     const { client, proj } = await setup({ adapter });
     const r = await client.createRun({ agent: "claude", prompt: "z", cwd: proj, requestedBy: "codex" });
     expect(r.status).toBe("running");
@@ -270,7 +272,7 @@ describe("daemon", () => {
     const c = new HifzClient(d.url, d.token);
     const ev: HifzEvent[] = [];
     const ws = c.events((e) => ev.push(e));
-    cleanups.push(async () => { ws.close(); await d.stop(); rmSync(home, { recursive: true, force: true }); });
+    cleanups.push(async () => { ws.close(); await d.stop(); rmQuiet(home); });
     await new Promise((r) => (ws.onopen = r));
     await Bun.sleep(150);
     const n1 = ev.filter((e) => e.type === "agent.updated").length;
@@ -324,7 +326,7 @@ describe("daemon", () => {
 
   test("models + SSE ask", async () => {
     const { client, d, core } = await setup();
-    core.write({ kind: "fact", body: "perps use phoenix", project: "demo" });
+    core.write({ kind: "fact", body: "jobs use postgres", project: "demo" });
     const m = await client.models();
     expect(m.providers[0]).toMatchObject({ id: "fake", available: true });
     expect(m.tasks.search).toEqual({ provider: "fake", model: "m1" });
@@ -332,13 +334,31 @@ describe("daemon", () => {
     await expect(client.setModel("search", { provider: "nope", model: "x" })).rejects.toMatchObject({ code: "bad_input" });
     await expect(client.setModel("bogus" as any, { provider: "fake", model: "x" })).rejects.toMatchObject({ code: "bad_input" });
 
-    const res = await fetch(d.url + "/v1/ask", { method: "POST", headers: { "x-hifz-token": d.token, "content-type": "application/json" }, body: JSON.stringify({ q: "phoenix" }) });
+    const res = await fetch(d.url + "/v1/ask", { method: "POST", headers: { "x-hifz-token": d.token, "content-type": "application/json" }, body: JSON.stringify({ q: "postgres" }) });
     expect(res.headers.get("content-type")).toBe("text/event-stream");
     const raw = await res.text();
     expect(raw.startsWith("data: ")).toBe(true);
     const evs = [];
-    for await (const e of client.ask({ q: "phoenix", project: "demo" })) evs.push(e);
+    for await (const e of client.ask({ q: "postgres", project: "demo" })) evs.push(e);
     expect(evs.map((e) => e.type)).toEqual(["status", "delta", "delta", "citations", "done"]);
-    expect(evs.at(-1)).toMatchObject({ type: "done", text: "answer for phoenix [m1]" });
+    expect(evs.at(-1)).toMatchObject({ type: "done", text: "answer for postgres [m1]" });
   });
+});
+
+test("an unknown repo becomes a project the first time an agent works in it (when discovery.auto), then gets indexed", async () => {
+  const { core, client, home } = await setup();
+  const repo = join(home, "other-repo");
+  mkdirSync(repo, { recursive: true });
+  const registered: string[] = [];
+  const base = core.scopeOf;
+  core.scopeOf = (cwd) => (registered.includes(cwd) ? { project: "other-repo", area: "" } : base(cwd));
+  core.registerCwd = (cwd) => { registered.push(cwd); return { name: "other-repo", root: cwd, discovered: true, docGlobs: [], exclude: [] }; };
+
+  expect(await client.scope(repo)).toEqual({ project: "", area: "" }); // discovery.auto off → never adopted
+  core.config.discovery.auto = true;
+  expect(await client.scope(repo, { register: false })).toEqual({ project: "", area: "" }); // lookup only
+  expect(registered).toEqual([]);
+  expect((await client.scope(repo)).project).toBe("other-repo");
+  expect(registered).toEqual([repo]);
+  await waitFor(() => core.reindexed.some((o: any) => o.project === "other-repo"));
 });

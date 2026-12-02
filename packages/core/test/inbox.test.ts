@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInbox } from "../src/inbox/index.ts";
 import type { InboxItem } from "../src/types.ts";
+// Windows may still hold handles on temp dirs (sqlite, cwd) at cleanup; leftovers in tmp are harmless
+const rmQuiet = (p: string) => { try { rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {} };
 
 const root = mkdtempSync(join(tmpdir(), "hifz-inbox-"));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => rmQuiet(root));
 
 const cand = (body: string): Omit<InboxItem, "id" | "created"> => ({
   candidate: { kind: "decision", body, key: "k", project: "p" },
